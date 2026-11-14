@@ -7,14 +7,17 @@ import {
 } from '@app/entity-data-models';
 import { v2 as translate } from '@google-cloud/translate';
 import { HttpService } from '@nestjs/axios';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import {
   BadRequestException,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import type { Cache } from 'cache-manager';
 import { firstValueFrom } from 'rxjs';
 import { Brackets, Repository } from 'typeorm';
 import {
@@ -23,6 +26,15 @@ import {
   uploadDataUriToCloudinary,
   uploadImageBufferToCloudinary,
 } from '../../common/cloudinary-upload.util';
+import {
+  ACCENT_FROM,
+  ACCENT_TO,
+  expandEquipmentSearchLabels,
+  expandMuscleSearchLabels,
+  normalizeSearchLabel,
+  scoreExercisePopularity,
+  splitCommaLabels,
+} from './exercise-search.util';
 
 const sharp = require('sharp');
 
@@ -132,6 +144,7 @@ export class ExercisesService implements OnModuleInit {
     @InjectRepository(ExerciseTypeEntity)
     public exerciseTypeRepository: Repository<ExerciseTypeEntity>,
     private readonly httpService: HttpService,
+    @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
   ) {
     const credentialsJson = process.env.GOOGLE_CREDENTIALS_JSON;
     const keyFilename = process.env.GOOGLE_APPLICATION_CREDENTIALS;
@@ -215,27 +228,71 @@ export class ExercisesService implements OnModuleInit {
       await this.syncWithExerciseDB();
     } else {
       this.logger.log(`✅ Ejercicios ya cargados (${exerciseCount} registros)`);
+      await this.reseedExercisePopularity();
     }
 
     this.logger.log('✅ Verificación de datos completada');
   }
 
+  /**
+   * Recompute popularity for the whole catalog so common gym lifts float first.
+   * Safe to run on every boot — only writes rows whose score changed.
+   */
+  async reseedExercisePopularity(): Promise<{ updated: number }> {
+    const rows = await this.exerciseRepository.find({
+      select: ['id', 'name', 'popularity'],
+    });
+    if (rows.length === 0) return { updated: 0 };
+
+    let updated = 0;
+    const chunkSize = 200;
+    for (let i = 0; i < rows.length; i += chunkSize) {
+      const chunk = rows.slice(i, i + chunkSize);
+      const dirty: ExerciseEntity[] = [];
+      for (const row of chunk) {
+        const next = scoreExercisePopularity(row.name || '');
+        if ((row.popularity ?? 0) !== next) {
+          row.popularity = next;
+          dirty.push(row);
+        }
+      }
+      if (dirty.length > 0) {
+        await this.exerciseRepository.save(dirty);
+        updated += dirty.length;
+      }
+    }
+
+    if (updated > 0) {
+      await this.cacheManager.clear();
+      this.logger.log(
+        `⭐ Popularidad de ejercicios actualizada (${updated}/${rows.length})`,
+      );
+    } else {
+      this.logger.log('⭐ Popularidad de ejercicios ya estaba al día');
+    }
+
+    return { updated };
+  }
+
   // ==================== MÉTODOS PRINCIPALES ====================
+
+  private readonly exerciseListSelect = [
+    'exercise.id',
+    'exercise.name',
+    'exercise.imageUrl',
+    'exercise.giftUrl',
+    'exercise.videoUrl',
+    'exercise.equipments',
+    'exercise.bodyParts',
+    'exercise.targetMuscles',
+    'exercise.secondaryMuscles',
+    'exercise.popularity',
+  ] as const;
 
   async findAll(): Promise<ExerciseEntity[]> {
     return this.exerciseRepository
       .createQueryBuilder('exercise')
-      .select([
-        'exercise.id',
-        'exercise.name',
-        'exercise.imageUrl',
-        'exercise.giftUrl',
-        'exercise.videoUrl',
-        'exercise.equipments',
-        'exercise.bodyParts',
-        'exercise.targetMuscles',
-        'exercise.secondaryMuscles',
-      ])
+      .select([...this.exerciseListSelect])
       .orderBy('exercise.popularity', 'DESC')
       .addOrderBy('exercise.name', 'ASC')
       .getMany();
@@ -244,88 +301,100 @@ export class ExercisesService implements OnModuleInit {
   async search(params: ExerciseSearchParams): Promise<ExerciseEntity[]> {
     const query = this.exerciseRepository
       .createQueryBuilder('exercise')
-      .select([
-        'exercise.id',
-        'exercise.name',
-        'exercise.imageUrl',
-        'exercise.giftUrl',
-        'exercise.videoUrl',
-        'exercise.equipments',
-        'exercise.bodyParts',
-        'exercise.targetMuscles',
-        'exercise.secondaryMuscles',
-      ])
+      .select([...this.exerciseListSelect])
       .orderBy('exercise.popularity', 'DESC')
       .addOrderBy('exercise.name', 'ASC');
 
-    const normalizedName = params.name?.trim().toLowerCase();
-    const normalizedEquipment = params.equipment?.trim().toLowerCase();
-    const rawMuscles =
-      params.muscles ??
-      params.muscle ??
-      '';
-    const normalizedMuscles = rawMuscles
-      .split(',')
-      .map(value => value.trim().toLowerCase())
-      .filter(value => value.length > 0);
+    const normalizedName = normalizeSearchLabel(params.name ?? '');
+    const equipmentLabels = expandEquipmentSearchLabels(
+      splitCommaLabels(params.equipment),
+    );
+    const muscleLabels = expandMuscleSearchLabels([
+      ...splitCommaLabels(params.muscles),
+      ...splitCommaLabels(params.muscle),
+    ]);
 
     if (normalizedName) {
-      query.andWhere('LOWER(exercise.name) LIKE :name', {
-        name: `%${normalizedName}%`,
-      });
+      query.andWhere(
+        `LOWER(translate(COALESCE(exercise.name, ''), :accentFrom, :accentTo)) LIKE :name`,
+        {
+          accentFrom: ACCENT_FROM,
+          accentTo: ACCENT_TO,
+          name: `%${normalizedName}%`,
+        },
+      );
     }
 
-    if (normalizedEquipment) {
+    if (equipmentLabels.length > 0) {
       query.andWhere(
         new Brackets(qb => {
-          qb.where(
-            `
+          equipmentLabels.forEach((equipment, index) => {
+            const key = `equipment_${index}`;
+            const prefixKey = `equipmentPrefix_${index}`;
+            const clause = `
               EXISTS (
                 SELECT 1
-                FROM unnest(string_to_array(COALESCE(LOWER(exercise.equipments), ''), ',')) AS equipment_token
-                WHERE btrim(equipment_token) = :equipment
+                FROM unnest(
+                  string_to_array(
+                    LOWER(translate(COALESCE(exercise.equipments, ''), :accentFrom, :accentTo)),
+                    ','
+                  )
+                ) AS equipment_token
+                WHERE btrim(equipment_token) = :${key}
+                   OR btrim(equipment_token) LIKE :${prefixKey}
               )
-            `,
-            { equipment: normalizedEquipment },
-          ).orWhere(
-            `
-              EXISTS (
-                SELECT 1
-                FROM unnest(string_to_array(COALESCE(LOWER(exercise.equipments), ''), ',')) AS equipment_token
-                WHERE btrim(equipment_token) LIKE :equipmentPrefix
-              )
-            `,
-            { equipmentPrefix: `${normalizedEquipment} %` },
-          );
+            `;
+            const paramsForClause = {
+              accentFrom: ACCENT_FROM,
+              accentTo: ACCENT_TO,
+              [key]: equipment,
+              [prefixKey]: `${equipment} %`,
+            };
+            if (index === 0) {
+              qb.where(clause, paramsForClause);
+            } else {
+              qb.orWhere(clause, paramsForClause);
+            }
+          });
         }),
       );
     }
 
-    if (normalizedMuscles.length > 0) {
+    if (muscleLabels.length > 0) {
       query.andWhere(
         new Brackets(qb => {
-          normalizedMuscles.forEach((muscle, index) => {
+          muscleLabels.forEach((muscle, index) => {
             const key = `muscle_${index}`;
             const prefixKey = `musclePrefix_${index}`;
             const clause = `
               EXISTS (
                 SELECT 1
-                FROM unnest(string_to_array(COALESCE(LOWER(exercise.targetMuscles), ''), ',')) AS muscle_token
+                FROM unnest(
+                  string_to_array(
+                    LOWER(translate(
+                      COALESCE(exercise.targetMuscles, '') || ',' ||
+                      COALESCE(exercise.secondaryMuscles, '') || ',' ||
+                      COALESCE(exercise.bodyParts, ''),
+                      :accentFrom,
+                      :accentTo
+                    )),
+                    ','
+                  )
+                ) AS muscle_token
                 WHERE btrim(muscle_token) = :${key}
                    OR btrim(muscle_token) LIKE :${prefixKey}
               )
             `;
-
+            const paramsForClause = {
+              accentFrom: ACCENT_FROM,
+              accentTo: ACCENT_TO,
+              [key]: muscle,
+              [prefixKey]: `${muscle} %`,
+            };
             if (index === 0) {
-              qb.where(clause, {
-                [key]: muscle,
-                [prefixKey]: `${muscle} %`,
-              });
+              qb.where(clause, paramsForClause);
             } else {
-              qb.orWhere(clause, {
-                [key]: muscle,
-                [prefixKey]: `${muscle} %`,
-              });
+              qb.orWhere(clause, paramsForClause);
             }
           });
         }),
@@ -441,6 +510,7 @@ export class ExercisesService implements OnModuleInit {
       instructions: [],
       giftUrl: undefined,
       imageUrl,
+      popularity: scoreExercisePopularity(dto.name),
     });
 
     return this.exerciseRepository.save(exercise);
@@ -670,6 +740,10 @@ export class ExercisesService implements OnModuleInit {
     // 🌍 TRADUCIR los campos importantes
     const rawName = this.resolveFirstString(data, ['name', 'exerciseName', 'title']);
     entity.name = await this.translateToSpanish(rawName || 'Ejercicio');
+    entity.popularity = Math.max(
+      scoreExercisePopularity(entity.name),
+      scoreExercisePopularity(rawName || ''),
+    );
 
     // 📹 GIF URL - La API gratuita devuelve gifUrl directamente
     const gifUrl = this.resolveGifUrl(data);

@@ -41,11 +41,13 @@ export class ExercisesController {
     @Query('name') name?: string,
     @Query('equipment') equipment?: string,
     @Query('muscle') muscle?: string,
+    @Query('muscles') muscles?: string,
   ) {
     return this.exercisesService.search({
       name,
       equipment,
       muscle,
+      muscles,
     });
   }
 
