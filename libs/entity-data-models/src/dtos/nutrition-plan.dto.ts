@@ -43,11 +43,18 @@ export interface NutritionPlanMacroSnapshotDto {
   fat: number;
 }
 
+export interface NutritionPlanAiPreferencesDto {
+  dietaryRestrictions?: string;
+  excludedFoods?: string;
+  additionalNotes?: string;
+}
+
 export interface NutritionPlanAiMetadataDto {
   provider: 'gemini' | 'groq';
   model: string;
   generatedAt: string;
   promptVersion: string;
+  preferences?: NutritionPlanAiPreferencesDto;
 }
 
 export interface NutritionPlanDataDto {

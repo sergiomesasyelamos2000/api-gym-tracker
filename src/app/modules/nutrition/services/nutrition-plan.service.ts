@@ -125,6 +125,13 @@ export class NutritionPlanService {
             model: aiResponse.model,
             generatedAt: new Date().toISOString(),
             promptVersion: AI_PROMPT_VERSION,
+            preferences: dto.preferences
+              ? {
+                  dietaryRestrictions: dto.preferences.dietaryRestrictions,
+                  excludedFoods: dto.preferences.excludedFoods,
+                  additionalNotes: dto.preferences.additionalNotes,
+                }
+              : undefined,
           },
         },
         macroSnapshot: userContext?.profile?.goals

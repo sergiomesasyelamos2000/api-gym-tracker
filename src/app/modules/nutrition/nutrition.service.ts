@@ -1,5 +1,7 @@
 import {
   ChatResponseDto,
+  MealType,
+  NutritionPlanEntity,
   RecognizeFoodResponseDto,
   UserContext,
   RoutineSessionEntity,
@@ -21,14 +23,17 @@ import { ChatMessage } from '../../services/ai-provider.base';
 import { AIService } from '../../services/ai.service';
 import { RoutineService } from '../routine/routine.service';
 import { SubscriptionService } from '../subscription/subscription.service';
+import { DiaryService } from './services/diary.service';
 import { ProfileService } from './services/profile.service';
+import { extractChatActions } from './utils/chat-actions';
 
 const FREE_TIER_TOTAL_LIMIT = 10;
 const USER_CONTEXT_CACHE_TTL_MS = 60 * 1000;
 const MAX_HISTORY_MESSAGES = 12;
 const MAX_HISTORY_MESSAGE_CHARS = 700;
 const MAX_ROUTINES_IN_CONTEXT = 6;
-const MAX_RECENT_SESSIONS_IN_CONTEXT = 3;
+const MAX_LATEST_SESSIONS_PER_ROUTINE = 6;
+const MAX_EXERCISE_NAMES_PER_SESSION = 6;
 
 type CachedUserContext = {
   expiresAt: number;
@@ -45,9 +50,12 @@ export class NutritionService {
     private readonly aiService: AIService,
     private readonly routineService: RoutineService,
     private readonly profileService: ProfileService,
+    private readonly diaryService: DiaryService,
     private readonly subscriptionService: SubscriptionService,
     @InjectRepository(UserEntity)
     private readonly userRepository: Repository<UserEntity>,
+    @InjectRepository(NutritionPlanEntity)
+    private readonly nutritionPlanRepository: Repository<NutritionPlanEntity>,
   ) {}
 
   async getChatUsage(userId: string) {
@@ -146,15 +154,18 @@ export class NutritionService {
 
       // Call AI service with multi-provider fallback
       const response = await this.aiService.chat(messages, userContext);
+      const { reply, proposedActions } = extractChatActions(response.content);
 
       if (shouldIncrementUsage && userId) {
         await this.userRepository.increment({ id: userId }, 'aiChatUsageCount', 1);
       }
 
       return {
-        reply: response.content,
+        reply,
         provider: response.provider,
         model: response.model,
+        proposedActions:
+          proposedActions.length > 0 ? proposedActions : undefined,
       };
     } catch (error) {
       // Preserve HTTP-level errors (limit reached, validation, etc.)
@@ -176,12 +187,34 @@ export class NutritionService {
       return cached.value;
     }
 
-    const [profile, routines, allSessions, stats] = await Promise.all([
+    const today = this.formatDateUTC(new Date());
+    const weekStart = this.formatDateUTC(
+      new Date(Date.now() - 6 * 24 * 60 * 60 * 1000),
+    );
+
+    const [
+      profile,
+      routines,
+      allSessions,
+      stats,
+      todayDiary,
+      weekDiary,
+      activePlan,
+    ] = await Promise.all([
       this.profileService.getUserProfile(userId),
       this.routineService.findAll(userId),
       this.routineService.getAllSessions(userId),
       this.routineService.getGlobalStats(userId),
+      this.diaryService.getDailyEntries(userId, today).catch(() => null),
+      this.diaryService.getWeeklySummary(userId, weekStart).catch(() => []),
+      this.nutritionPlanRepository.findOne({
+        where: { userId, status: 'active' },
+        order: { updatedAt: 'DESC' },
+      }),
     ]);
+
+    const latestSessions = this.pickLatestSessionPerRoutine(allSessions);
+    const preferences = activePlan?.planData?.ai?.preferences;
 
     const context: UserContext = {
       userId,
@@ -207,13 +240,17 @@ export class NutritionService {
           description: undefined,
           exerciseCount: r.routineExercises?.length || 0,
         })),
-        recentSessions: allSessions
-          .slice(0, MAX_RECENT_SESSIONS_IN_CONTEXT)
-          .map(s => ({
-            date: new Date(s.createdAt).toLocaleDateString('es-ES'),
-            routineName: s.routine?.title || 'Rutina desconocida',
-            exercisesCompleted: s.exercises?.length || 0,
-          })),
+        recentSessions: latestSessions.map(s => ({
+          date: new Date(s.createdAt).toLocaleDateString('es-ES'),
+          routineName: s.routine?.title || 'Rutina desconocida',
+          exercisesCompleted: s.exercises?.length || 0,
+          durationMinutes: Math.max(1, Math.round((s.totalTime || 0) / 60)),
+          volumeKg: s.totalWeight || 0,
+          exerciseNames: (s.exercises || [])
+            .slice(0, MAX_EXERCISE_NAMES_PER_SESSION)
+            .map(e => e.name)
+            .filter(Boolean),
+        })),
         stats: {
           totalSessions: allSessions.length || 0,
           totalExercises: stats.completedSets || 0,
@@ -228,6 +265,27 @@ export class NutritionService {
         },
         schedule: this.calculateSchedule(allSessions),
       },
+      diary: this.buildDiaryContext(todayDiary, weekDiary),
+      activePlan: activePlan
+        ? {
+            id: activePlan.id,
+            name: activePlan.name,
+            status: activePlan.status,
+            avgDailyCalories: Number(activePlan.avgDailyCalories) || 0,
+            avgDailyProtein: Number(activePlan.avgDailyProtein) || 0,
+            avgDailyCarbs: Number(activePlan.avgDailyCarbs) || 0,
+            avgDailyFat: Number(activePlan.avgDailyFat) || 0,
+            sampleDayLabel: activePlan.planData?.days?.[0]?.label,
+            dietaryRestrictions: preferences?.dietaryRestrictions,
+            excludedFoods: preferences?.excludedFoods,
+          }
+        : undefined,
+      preferences: preferences
+        ? {
+            dietaryRestrictions: preferences.dietaryRestrictions,
+            excludedFoods: preferences.excludedFoods,
+          }
+        : undefined,
     };
 
     this.userContextCache.set(userId, {
@@ -236,6 +294,87 @@ export class NutritionService {
     });
 
     return context;
+  }
+
+  private formatDateUTC(date: Date): string {
+    return date.toISOString().split('T')[0];
+  }
+
+  private pickLatestSessionPerRoutine(
+    sessions: RoutineSessionEntity[],
+  ): RoutineSessionEntity[] {
+    const latestByRoutine = new Map<string, RoutineSessionEntity>();
+    for (const session of sessions) {
+      const routineId = session.routine?.id;
+      if (!routineId || latestByRoutine.has(routineId)) continue;
+      latestByRoutine.set(routineId, session);
+      if (latestByRoutine.size >= MAX_LATEST_SESSIONS_PER_ROUTINE) break;
+    }
+    return Array.from(latestByRoutine.values());
+  }
+
+  private buildDiaryContext(
+    todayDiary: Awaited<ReturnType<DiaryService['getDailyEntries']>> | null,
+    weekDiary: Awaited<ReturnType<DiaryService['getWeeklySummary']>>,
+  ): UserContext['diary'] {
+    const byMeal: NonNullable<
+      NonNullable<UserContext['diary']>['today']
+    >['byMeal'] = {};
+
+    if (todayDiary?.entries?.length) {
+      for (const entry of todayDiary.entries) {
+        const meal = entry.mealType as MealType;
+        const bucket = byMeal[meal] || {
+          calories: 0,
+          protein: 0,
+          carbs: 0,
+          fat: 0,
+        };
+        bucket.calories += Number(entry.calories) || 0;
+        bucket.protein += Number(entry.protein) || 0;
+        bucket.carbs += Number(entry.carbs) || 0;
+        bucket.fat += Number(entry.fat) || 0;
+        byMeal[meal] = bucket;
+      }
+    }
+
+    const loggedDays = (weekDiary || []).filter(
+      day => (day.entries?.length || 0) > 0,
+    );
+    const daysLogged = loggedDays.length;
+    const sum = loggedDays.reduce(
+      (acc, day) => {
+        acc.calories += Number(day.totals?.calories) || 0;
+        acc.protein += Number(day.totals?.protein) || 0;
+        acc.carbs += Number(day.totals?.carbs) || 0;
+        acc.fat += Number(day.totals?.fat) || 0;
+        return acc;
+      },
+      { calories: 0, protein: 0, carbs: 0, fat: 0 },
+    );
+
+    return {
+      today: todayDiary
+        ? {
+            date: todayDiary.date,
+            calories: Number(todayDiary.totals?.calories) || 0,
+            protein: Number(todayDiary.totals?.protein) || 0,
+            carbs: Number(todayDiary.totals?.carbs) || 0,
+            fat: Number(todayDiary.totals?.fat) || 0,
+            byMeal: Object.keys(byMeal).length ? byMeal : undefined,
+          }
+        : undefined,
+      last7Days:
+        daysLogged > 0
+          ? {
+              averageCalories: sum.calories / daysLogged,
+              averageProtein: sum.protein / daysLogged,
+              averageCarbs: sum.carbs / daysLogged,
+              averageFat: sum.fat / daysLogged,
+              daysLogged,
+            }
+          : undefined,
+    };
   }
 
   // Recognition de alimentos
