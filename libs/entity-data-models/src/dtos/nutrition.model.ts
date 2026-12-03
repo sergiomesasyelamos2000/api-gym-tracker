@@ -71,8 +71,10 @@ export class UserPreferencesDto {
 
 // User Nutrition Profile DTOs
 export class CreateUserNutritionProfileDto {
+  /** Optional: JwtAuthGuard + controller fill identity from the token. */
+  @IsOptional()
   @IsString()
-  userId!: string;
+  userId?: string;
 
   @IsObject()
   @ValidateNested()
@@ -166,8 +168,10 @@ export class UserNutritionProfileResponseDto {
 
 // Food Entry DTOs
 export class CreateFoodEntryDto {
+  /** Optional: JwtAuthGuard + controller fill identity from the token. */
+  @IsOptional()
   @IsString()
-  userId!: string;
+  userId?: string;
 
   @IsString()
   productCode!: string;

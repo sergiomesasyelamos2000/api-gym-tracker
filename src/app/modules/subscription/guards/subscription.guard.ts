@@ -28,16 +28,10 @@ export class SubscriptionGuard implements CanActivate {
       return true;
     }
 
-    // Resolve user id from JWT (preferred) or request payload.
-    // Nutrition endpoints currently may run without JwtAuthGuard and pass userId in body/params.
+    // JWT only — never trust body/params/query userId (spoofable).
     const request = context.switchToHttp().getRequest();
     const user = request.user;
-    const userId =
-      user?.sub ||
-      user?.id ||
-      request.body?.userId ||
-      request.params?.userId ||
-      request.query?.userId;
+    const userId = user?.id || user?.sub;
 
     if (!userId || typeof userId !== 'string') {
       throw new UnauthorizedException('User not authenticated');
