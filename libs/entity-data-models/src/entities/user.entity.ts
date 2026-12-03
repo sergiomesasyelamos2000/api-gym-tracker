@@ -35,17 +35,17 @@ export class UserEntity {
   @Column({ nullable: true })
   refreshToken?: string; // Para almacenar el refresh token
 
-  @Column({ nullable: true })
-  resetPasswordTokenHash?: string;
+  @Column({ type: 'varchar', nullable: true })
+  resetPasswordTokenHash?: string | null;
 
   @Column({ type: 'timestamp', nullable: true })
-  resetPasswordTokenExpiresAt?: Date;
+  resetPasswordTokenExpiresAt?: Date | null;
 
   @Column({ type: 'int', default: 0 })
   resetPasswordAttempts!: number;
 
   @Column({ type: 'timestamp', nullable: true })
-  resetPasswordRequestedAt?: Date;
+  resetPasswordRequestedAt?: Date | null;
 
   @Column({ type: 'int', default: 0 })
   aiChatUsageCount!: number;

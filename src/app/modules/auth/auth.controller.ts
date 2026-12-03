@@ -6,6 +6,8 @@ import {
   RefreshTokenRequestDto,
   RegisterRequestDto,
   ResetPasswordRequestDto,
+  VerifyPasswordResetRequestDto,
+  VerifyPasswordResetResponseDto,
   UpdateUserProfileDto,
 } from '@app/entity-data-models';
 import type {
@@ -108,6 +110,14 @@ export class AuthController {
     @Body() dto: ForgotPasswordRequestDto,
   ): Promise<ForgotPasswordResponseDto> {
     return this.authService.forgotPassword(dto);
+  }
+
+  @Post('verify-password-reset')
+  @ApiOperation({ summary: 'Verify password reset code before setting a new password' })
+  async verifyPasswordReset(
+    @Body() dto: VerifyPasswordResetRequestDto,
+  ): Promise<VerifyPasswordResetResponseDto> {
+    return this.authService.verifyPasswordResetCode(dto);
   }
 
   @Post('reset-password')

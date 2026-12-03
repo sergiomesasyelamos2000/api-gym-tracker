@@ -18,6 +18,8 @@ import {
   GoogleAuthRequestDto,
   RefreshTokenRequestDto,
   ResetPasswordRequestDto,
+  VerifyPasswordResetRequestDto,
+  VerifyPasswordResetResponseDto,
   UpdateUserProfileDto,
   FavoriteProductEntity,
   CustomProductEntity,
@@ -428,10 +430,11 @@ export class AuthService {
       );
     } catch (error) {
       // If email delivery fails, clear reset state so the user can retry immediately.
-      user.resetPasswordTokenHash = undefined;
-      user.resetPasswordTokenExpiresAt = undefined;
+      // Use null (not undefined) so TypeORM persists NULL and clears the columns.
+      user.resetPasswordTokenHash = null;
+      user.resetPasswordTokenExpiresAt = null;
       user.resetPasswordAttempts = 0;
-      user.resetPasswordRequestedAt = undefined;
+      user.resetPasswordRequestedAt = null;
       await this.userRepository.save(user);
       throw error;
     }
@@ -440,6 +443,26 @@ export class AuthService {
       message:
         'Si el email existe, recibirás un código para restablecer tu contraseña.',
     };
+  }
+
+  async verifyPasswordResetCode(
+    dto: VerifyPasswordResetRequestDto,
+  ): Promise<VerifyPasswordResetResponseDto> {
+    const email = dto.email.trim().toLowerCase();
+    const code = dto.code.trim();
+
+    if (!this.isValidEmail(email)) {
+      throw new BadRequestException('Email inválido');
+    }
+
+    if (!/^\d{6}$/.test(code)) {
+      throw new BadRequestException('Código inválido');
+    }
+
+    const user = await this.userRepository.findOne({ where: { email } });
+    await this.assertPasswordResetCode(user, code);
+
+    return { message: 'Código verificado correctamente' };
   }
 
   async resetPassword(dto: ResetPasswordRequestDto): Promise<void> {
@@ -458,7 +481,25 @@ export class AuthService {
     this.assertStrongPassword(newPassword);
 
     const user = await this.userRepository.findOne({ where: { email } });
+    const verifiedUser = await this.assertPasswordResetCode(user, code);
 
+    verifiedUser.password = await bcrypt.hash(newPassword, 10);
+    verifiedUser.resetPasswordTokenHash = null;
+    verifiedUser.resetPasswordTokenExpiresAt = null;
+    verifiedUser.resetPasswordAttempts = 0;
+    verifiedUser.resetPasswordRequestedAt = null;
+    verifiedUser.refreshToken = undefined;
+
+    await this.userRepository.save(verifiedUser);
+  }
+
+  /**
+   * Validates the OTP without consuming it. Wrong codes increment attempts.
+   */
+  private async assertPasswordResetCode(
+    user: UserEntity | null,
+    code: string,
+  ): Promise<UserEntity> {
     if (!user || !user.resetPasswordTokenHash || !user.resetPasswordTokenExpiresAt) {
       throw new BadRequestException('Código inválido o expirado');
     }
@@ -468,10 +509,10 @@ export class AuthService {
     }
 
     if (user.resetPasswordAttempts >= PASSWORD_RESET_MAX_ATTEMPTS) {
-      user.resetPasswordTokenHash = undefined;
-      user.resetPasswordTokenExpiresAt = undefined;
+      user.resetPasswordTokenHash = null;
+      user.resetPasswordTokenExpiresAt = null;
       user.resetPasswordAttempts = 0;
-      user.resetPasswordRequestedAt = undefined;
+      user.resetPasswordRequestedAt = null;
       await this.userRepository.save(user);
       throw new BadRequestException('Código inválido o expirado');
     }
@@ -482,14 +523,7 @@ export class AuthService {
       throw new BadRequestException('Código inválido o expirado');
     }
 
-    user.password = await bcrypt.hash(newPassword, 10);
-    user.resetPasswordTokenHash = undefined;
-    user.resetPasswordTokenExpiresAt = undefined;
-    user.resetPasswordAttempts = 0;
-    user.resetPasswordRequestedAt = undefined;
-    user.refreshToken = undefined;
-
-    await this.userRepository.save(user);
+    return user;
   }
 
   // ==================== GET CURRENT USER ====================

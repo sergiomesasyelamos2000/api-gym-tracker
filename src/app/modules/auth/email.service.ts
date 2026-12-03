@@ -4,40 +4,64 @@ import {
   Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import * as brevo from '@getbrevo/brevo';
+import * as nodemailer from 'nodemailer';
+import type { Transporter } from 'nodemailer';
 
 @Injectable()
 export class EmailService {
   private readonly logger = new Logger(EmailService.name);
-  private readonly brevoApiKey: string | null;
+  private readonly smtpHost: string | null;
+  private readonly smtpPort: number;
+  private readonly smtpSecure: boolean;
+  private readonly smtpUser: string | null;
+  private readonly smtpPass: string | null;
   private readonly fromEmail: string | null;
   private readonly fromName: string;
-  private readonly apiInstance: brevo.TransactionalEmailsApi;
+  private readonly transporter: Transporter | null;
 
   constructor(private readonly configService: ConfigService) {
-    this.brevoApiKey = this.sanitizeEnv(
-      this.configService.get<string>('BREVO_API_KEY'),
+    this.smtpHost =
+      this.sanitizeEnv(this.configService.get<string>('SMTP_HOST')) ||
+      'smtp.gmail.com';
+    this.smtpPort = Number(
+      this.sanitizeEnv(this.configService.get<string>('SMTP_PORT')) || '465',
     );
-    this.fromEmail = this.normalizeEmailEnv(
-      this.configService.get<string>('BREVO_FROM_EMAIL'),
+    this.smtpSecure =
+      (
+        this.sanitizeEnv(this.configService.get<string>('SMTP_SECURE')) ||
+        'true'
+      ).toLowerCase() !== 'false';
+    this.smtpUser = this.normalizeEmailEnv(
+      this.configService.get<string>('SMTP_USER'),
     );
+    this.smtpPass = this.sanitizeEnv(
+      this.configService.get<string>('SMTP_PASS'),
+    );
+    this.fromEmail =
+      this.normalizeEmailEnv(this.configService.get<string>('SMTP_FROM_EMAIL')) ||
+      this.smtpUser;
     this.fromName =
-      this.sanitizeEnv(this.configService.get<string>('BREVO_FROM_NAME')) ||
+      this.sanitizeEnv(this.configService.get<string>('SMTP_FROM_NAME')) ||
       'EvoFit App';
 
-    this.apiInstance = new brevo.TransactionalEmailsApi();
-
-    if (this.brevoApiKey) {
-      this.apiInstance.setApiKey(
-        brevo.TransactionalEmailsApiApiKeys.apiKey,
-        this.brevoApiKey,
-      );
+    if (this.isSmtpConfigured()) {
+      this.transporter = nodemailer.createTransport({
+        host: this.smtpHost!,
+        port: this.smtpPort,
+        secure: this.smtpSecure,
+        auth: {
+          user: this.smtpUser!,
+          pass: this.smtpPass!,
+        },
+      });
+    } else {
+      this.transporter = null;
     }
 
     this.logger.log(
-      `Email config loaded: apiKey=${this.brevoApiKey ? 'yes' : 'no'}, fromEmail=${
-        this.fromEmail || 'missing'
-      }`,
+      `Email config loaded: smtp=${this.transporter ? 'yes' : 'no'}, host=${
+        this.smtpHost
+      }, fromEmail=${this.fromEmail || 'missing'}`,
     );
   }
 
@@ -49,21 +73,23 @@ export class EmailService {
     const currentYear = new Date().getFullYear();
 
     if (
-      !this.brevoApiKey ||
+      !this.transporter ||
       !this.fromEmail ||
       !this.isValidEmail(this.fromEmail)
     ) {
       if (process.env.NODE_ENV !== 'production') {
         this.logger.warn(
-          `[DEV] Config email incompleta (BREVO_API_KEY/BREVO_FROM_EMAIL). OTP para ${toEmail}: ${code}`,
+          `[DEV] Config SMTP incompleta (SMTP_USER/SMTP_PASS). OTP para ${toEmail}: ${code}`,
         );
         return;
       }
 
       this.logger.error(
-        `Email service misconfigured in production. apiKey=${
-          this.brevoApiKey ? 'yes' : 'no'
-        }, fromEmail=${this.fromEmail || 'missing'}`,
+        `Email service misconfigured in production. smtpUser=${
+          this.smtpUser ? 'yes' : 'no'
+        }, smtpPass=${this.smtpPass ? 'yes' : 'no'}, fromEmail=${
+          this.fromEmail || 'missing'
+        }`,
       );
 
       throw new InternalServerErrorException(
@@ -72,11 +98,11 @@ export class EmailService {
     }
 
     try {
-      await this.apiInstance.sendTransacEmail({
-        sender: { email: this.fromEmail, name: this.fromName },
-        to: [{ email: toEmail }],
+      await this.transporter.sendMail({
+        from: `"${this.fromName}" <${this.fromEmail}>`,
+        to: toEmail,
         subject: 'Código para restablecer tu contraseña',
-        htmlContent: `
+        html: `
         <div style="font-family: 'Inter', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #f8f5ff; padding: 40px 20px;">
           <div style="background: linear-gradient(135deg, #7c3aed, #c026d3); border-radius: 24px; padding: 34px; text-align: center; color: white;">
             <h1 style="font-size: 30px; font-weight: 900; margin: 0 0 8px;">Evo<span style="color: #e9d5ff;">Fit</span></h1>
@@ -123,24 +149,20 @@ export class EmailService {
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : JSON.stringify(error);
-      const apiError = error as {
-        response?: { body?: unknown };
-        body?: unknown;
-      };
-      const errorBody =
-        apiError?.response?.body !== undefined
-          ? JSON.stringify(apiError.response.body)
-          : apiError?.body !== undefined
-            ? JSON.stringify(apiError.body)
-            : null;
-
-      this.logger.error(
-        `Brevo API error: ${errorMessage}${errorBody ? ` | body: ${errorBody}` : ''}`,
-      );
+      this.logger.error(`SMTP send error: ${errorMessage}`);
       throw new InternalServerErrorException(
         'No se pudo enviar el correo de recuperación',
       );
     }
+  }
+
+  private isSmtpConfigured(): boolean {
+    return Boolean(
+      this.smtpHost &&
+        this.smtpUser &&
+        this.smtpPass &&
+        this.isValidEmail(this.smtpUser),
+    );
   }
 
   private sanitizeEnv(value?: string): string | null {
@@ -158,7 +180,7 @@ export class EmailService {
     }
 
     // Allow accidental inline comments in env values:
-    // BREVO_FROM_EMAIL=user@example.com # comment
+    // SMTP_FROM_EMAIL=user@example.com # comment
     const withoutComment = sanitized.replace(/\s+#.*$/, '').trim();
     return withoutComment || null;
   }

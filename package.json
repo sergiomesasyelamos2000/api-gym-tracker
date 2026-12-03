@@ -32,7 +32,6 @@
   },
   "dependencies": {
     "@apple/app-store-server-library": "^3.0.0",
-    "@getbrevo/brevo": "^2.5.0",
     "@google-cloud/translate": "^9.2.1",
     "@google/generative-ai": "^0.24.1",
     "@iamtraction/google-translate": "^2.0.1",
@@ -70,6 +69,7 @@
     "groq-sdk": "^0.37.0",
     "jsonwebtoken": "^9.0.2",
     "multer": "^2.0.2",
+    "nodemailer": "^10.6.3",
     "openai": "^5.8.1",
     "passport": "^0.7.0",
     "passport-apple": "^2.0.2",
@@ -81,7 +81,8 @@
     "rxjs": "^7.8.1",
     "sharp": "^0.34.3",
     "stripe": "^20.3.1",
-    "typeorm": "0.3.28"
+    "typeorm": "0.3.28",
+    "uuid": "^14.0.3"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",
@@ -95,7 +96,9 @@
     "@types/jest": "^29.5.14",
     "@types/multer": "^2.0.0",
     "@types/node": "^22.10.7",
+    "@types/nodemailer": "^8.0.2",
     "@types/supertest": "^6.0.2",
+    "@types/uuid": "^10.0.0",
     "eslint": "^9.18.0",
     "eslint-config-prettier": "^10.0.1",
     "eslint-plugin-prettier": "^5.2.2",

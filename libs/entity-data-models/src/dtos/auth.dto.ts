@@ -33,6 +33,15 @@ export interface ForgotPasswordResponseDto {
   message: string;
 }
 
+export interface VerifyPasswordResetRequestDto {
+  email: string;
+  code: string;
+}
+
+export interface VerifyPasswordResetResponseDto {
+  message: string;
+}
+
 export interface ResetPasswordRequestDto {
   email: string;
   code: string;
