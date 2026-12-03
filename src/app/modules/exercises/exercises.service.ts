@@ -26,6 +26,7 @@ import {
   uploadDataUriToCloudinary,
   uploadImageBufferToCloudinary,
 } from '../../common/cloudinary-upload.util';
+import { ExerciseContentModerationService } from './exercise-content-moderation.service';
 import {
   ACCENT_FROM,
   ACCENT_TO,
@@ -145,6 +146,7 @@ export class ExercisesService implements OnModuleInit {
     public exerciseTypeRepository: Repository<ExerciseTypeEntity>,
     private readonly httpService: HttpService,
     @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
+    private readonly contentModeration: ExerciseContentModerationService,
   ) {
     const credentialsJson = process.env.GOOGLE_CREDENTIALS_JSON;
     const keyFilename = process.env.GOOGLE_APPLICATION_CREDENTIALS;
@@ -418,6 +420,11 @@ export class ExercisesService implements OnModuleInit {
 
   async createCustom(dto: CreateExerciseDto & { imageBase64?: string }) {
     const { v4: uuidv4 } = await import('uuid');
+
+    await this.contentModeration.assertExerciseAllowed({
+      name: dto.name,
+      imageBase64: dto.imageBase64,
+    });
 
     const equipmentId = dto.equipment?.trim();
     const primaryMuscleId = dto.primaryMuscle?.trim();

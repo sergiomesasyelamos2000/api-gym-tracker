@@ -8,6 +8,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { HttpModule } from '@nestjs/axios';
 import { AuthModule } from '../auth/auth.module';
+import { ExerciseContentModerationService } from './exercise-content-moderation.service';
 import { ExercisesController } from './exercises.controller';
 import { ExercisesService } from './exercises.service';
 
@@ -25,7 +26,7 @@ import { ExercisesService } from './exercises.service';
     ]),
     AuthModule,
   ],
-  providers: [ExercisesService],
+  providers: [ExercisesService, ExerciseContentModerationService],
   exports: [TypeOrmModule],
   controllers: [ExercisesController],
 })
