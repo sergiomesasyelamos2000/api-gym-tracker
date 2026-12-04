@@ -47,6 +47,25 @@ export class UserEntity {
   @Column({ type: 'timestamp', nullable: true })
   resetPasswordRequestedAt?: Date | null;
 
+  @Column({ type: 'timestamp', nullable: true })
+  emailVerifiedAt?: Date | null;
+
+  @Column({ type: 'varchar', nullable: true })
+  emailVerificationTokenHash?: string | null;
+
+  @Column({ type: 'timestamp', nullable: true })
+  emailVerificationTokenExpiresAt?: Date | null;
+
+  @Column({ type: 'int', default: 0 })
+  emailVerificationAttempts!: number;
+
+  @Column({ type: 'timestamp', nullable: true })
+  emailVerificationRequestedAt?: Date | null;
+
+  /** New email awaiting OTP; current `email` stays active until verified. */
+  @Column({ type: 'varchar', nullable: true })
+  pendingEmail?: string | null;
+
   @Column({ type: 'int', default: 0 })
   aiChatUsageCount!: number;
 

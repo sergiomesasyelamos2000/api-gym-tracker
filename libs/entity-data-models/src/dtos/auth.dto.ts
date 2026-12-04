@@ -11,6 +11,25 @@ export interface RegisterRequestDto {
   name: string;
 }
 
+export interface RegisterResponseDto {
+  message: string;
+  email: string;
+  requiresEmailVerification: true;
+}
+
+export interface VerifyEmailRequestDto {
+  email: string;
+  code: string;
+}
+
+export interface ResendEmailVerificationRequestDto {
+  email: string;
+}
+
+export interface ResendEmailVerificationResponseDto {
+  message: string;
+}
+
 export interface GoogleAuthRequestDto {
   accessToken: string;
   userInfo: {
@@ -61,6 +80,8 @@ export interface UserResponseDto {
   email: string;
   name: string;
   picture?: string;
+  emailVerified?: boolean;
+  pendingEmail?: string;
   createdAt: Date;
   updatedAt: Date;
 }

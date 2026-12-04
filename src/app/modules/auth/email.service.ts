@@ -70,6 +70,57 @@ export class EmailService {
     code: string,
     expiresMinutes: number,
   ): Promise<void> {
+    await this.sendOtpEmail({
+      toEmail,
+      code,
+      expiresMinutes,
+      subject: 'Código para restablecer tu contraseña',
+      eyebrow: 'RECUPERACIÓN DE CUENTA',
+      title: 'Restablece tu contraseña',
+      intro:
+        'Hemos recibido una solicitud para cambiar tu contraseña. Usa este código de verificación en la app:',
+      failureMessage: 'No se pudo enviar el correo de recuperación',
+    });
+  }
+
+  async sendEmailVerificationCode(
+    toEmail: string,
+    code: string,
+    expiresMinutes: number,
+  ): Promise<void> {
+    await this.sendOtpEmail({
+      toEmail,
+      code,
+      expiresMinutes,
+      subject: 'Verifica tu email en EvoFit',
+      eyebrow: 'VERIFICACIÓN DE EMAIL',
+      title: 'Confirma tu correo',
+      intro:
+        'Usa este código en la app para verificar tu email y activar tu cuenta:',
+      failureMessage: 'No se pudo enviar el correo de verificación',
+    });
+  }
+
+  private async sendOtpEmail(params: {
+    toEmail: string;
+    code: string;
+    expiresMinutes: number;
+    subject: string;
+    eyebrow: string;
+    title: string;
+    intro: string;
+    failureMessage: string;
+  }): Promise<void> {
+    const {
+      toEmail,
+      code,
+      expiresMinutes,
+      subject,
+      eyebrow,
+      title,
+      intro,
+      failureMessage,
+    } = params;
     const currentYear = new Date().getFullYear();
 
     if (
@@ -101,20 +152,20 @@ export class EmailService {
       await this.transporter.sendMail({
         from: `"${this.fromName}" <${this.fromEmail}>`,
         to: toEmail,
-        subject: 'Código para restablecer tu contraseña',
+        subject,
         html: `
         <div style="font-family: 'Inter', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #f8f5ff; padding: 40px 20px;">
           <div style="background: linear-gradient(135deg, #7c3aed, #c026d3); border-radius: 24px; padding: 34px; text-align: center; color: white;">
             <h1 style="font-size: 30px; font-weight: 900; margin: 0 0 8px;">Evo<span style="color: #e9d5ff;">Fit</span></h1>
-            <p style="opacity: 0.92; font-size: 13px; margin: 0; letter-spacing: 2px;">RECUPERACIÓN DE CUENTA</p>
+            <p style="opacity: 0.92; font-size: 13px; margin: 0; letter-spacing: 2px;">${eyebrow}</p>
           </div>
 
           <div style="background: white; border-radius: 16px; padding: 32px; margin-top: 24px;">
             <h2 style="color: #1a1a1a; font-size: 24px; font-weight: 800; margin: 0 0 14px;">
-              Restablece tu contraseña
+              ${title}
             </h2>
             <p style="color: #555; line-height: 1.7; margin: 0 0 20px;">
-              Hemos recibido una solicitud para cambiar tu contraseña. Usa este código de verificación en la app:
+              ${intro}
             </p>
 
             <div style="background: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 14px; padding: 18px; text-align: center; margin-bottom: 18px;">
@@ -133,7 +184,7 @@ export class EmailService {
             </div>
 
             <p style="color: #555; line-height: 1.7; margin: 0 0 8px; font-size: 14px;">
-              Si no solicitaste este cambio, puedes ignorar este correo con seguridad.
+              Si no solicitaste este código, puedes ignorar este correo con seguridad.
             </p>
             <p style="color: #777; line-height: 1.7; margin: 0; font-size: 13px;">
               Por seguridad, no compartas este código con nadie.
@@ -150,9 +201,7 @@ export class EmailService {
       const errorMessage =
         error instanceof Error ? error.message : JSON.stringify(error);
       this.logger.error(`SMTP send error: ${errorMessage}`);
-      throw new InternalServerErrorException(
-        'No se pudo enviar el correo de recuperación',
-      );
+      throw new InternalServerErrorException(failureMessage);
     }
   }
 

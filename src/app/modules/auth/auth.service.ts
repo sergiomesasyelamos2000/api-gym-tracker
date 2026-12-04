@@ -4,6 +4,8 @@ import {
   ConflictException,
   NotFoundException,
   BadRequestException,
+  HttpException,
+  HttpStatus,
   Logger,
   Inject,
   forwardRef,
@@ -19,11 +21,15 @@ import {
   ForgotPasswordResponseDto,
   LoginRequestDto,
   RegisterRequestDto,
+  RegisterResponseDto,
   GoogleAuthRequestDto,
   RefreshTokenRequestDto,
   ResetPasswordRequestDto,
   VerifyPasswordResetRequestDto,
   VerifyPasswordResetResponseDto,
+  VerifyEmailRequestDto,
+  ResendEmailVerificationRequestDto,
+  ResendEmailVerificationResponseDto,
   UpdateUserProfileDto,
   FavoriteProductEntity,
   CustomProductEntity,
@@ -40,7 +46,12 @@ import {
   SetEntity,
 } from '@app/entity-data-models';
 import type { AppleLoginDto } from '@app/entity-data-models/dtos/frontend-types';
-import type { AuthResponse, AuthTokens, UserResponse } from '@sergiomesasyelamos2000/shared';
+import type {
+  AuthResponse,
+  AuthTokens,
+  UserResponse,
+} from '@sergiomesasyelamos2000/shared';
+import { EMAIL_NOT_VERIFIED_CODE } from '@sergiomesasyelamos2000/shared';
 import cloudinary from '../../../config/cloudinary.config';
 import { OAuth2Client } from 'google-auth-library';
 import { createHash, createPublicKey, randomBytes, type JsonWebKey } from 'crypto';
@@ -70,6 +81,13 @@ const PASSWORD_RESET_CODE_TTL_MINUTES = 10;
 const PASSWORD_RESET_CODE_LENGTH = 6;
 const PASSWORD_RESET_MAX_ATTEMPTS = 5;
 const PASSWORD_RESET_RESEND_COOLDOWN_MS = 60 * 1000;
+const EMAIL_VERIFICATION_CODE_TTL_MS = 10 * 60 * 1000;
+const EMAIL_VERIFICATION_CODE_TTL_MINUTES = 10;
+const EMAIL_VERIFICATION_CODE_LENGTH = 6;
+const EMAIL_VERIFICATION_MAX_ATTEMPTS = 5;
+const EMAIL_VERIFICATION_RESEND_COOLDOWN_MS = 60 * 1000;
+const EMAIL_VERIFICATION_GENERIC_MESSAGE =
+  'Si el email existe, recibirás un código de verificación.';
 
 @Injectable()
 export class AuthService {
@@ -119,6 +137,8 @@ export class AuthService {
       );
     }
 
+    this.assertEmailVerifiedForLogin(user);
+
     // Generate tokens
     const tokens = await this.generateTokens(user);
 
@@ -134,7 +154,7 @@ export class AuthService {
 
   // ==================== REGISTER ====================
 
-  async register(userData: RegisterRequestDto): Promise<AuthResponse> {
+  async register(userData: RegisterRequestDto): Promise<RegisterResponseDto> {
     const email = userData.email.trim().toLowerCase();
     const password = userData.password;
     const name = userData.name.trim();
@@ -163,25 +183,29 @@ export class AuthService {
     // Hash password
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    // Create new user
+    // Create unverified user — JWT only after email OTP.
     const newUser = this.userRepository.create({
       email,
       password: hashedPassword,
       name,
+      emailVerifiedAt: null,
+      emailVerificationAttempts: 0,
     });
 
     const savedUser = await this.userRepository.save(newUser);
 
-    // Generate tokens
-    const tokens = await this.generateTokens(savedUser);
-
-    // Save refresh token
-    savedUser.refreshToken = tokens.refreshToken;
-    await this.userRepository.save(savedUser);
+    try {
+      await this.issueEmailVerificationCode(savedUser, email);
+    } catch (error) {
+      await this.userRepository.delete(savedUser.id);
+      throw error;
+    }
 
     return {
-      user: this.mapUserToDto(savedUser),
-      tokens,
+      message:
+        'Te hemos enviado un código para verificar tu email. Confírmalo para iniciar sesión.',
+      email,
+      requiresEmailVerification: true,
     };
   }
 
@@ -205,6 +229,7 @@ export class AuthService {
       if (userInfo.picture && !user.picture) {
         user.picture = userInfo.picture;
       }
+      this.markEmailVerified(user);
     } else {
       // Create new user
       user = this.userRepository.create({
@@ -212,6 +237,7 @@ export class AuthService {
         name: userInfo.name,
         googleId: userInfo.id,
         picture: userInfo.picture,
+        emailVerifiedAt: new Date(),
       });
     }
 
@@ -265,6 +291,7 @@ export class AuthService {
         // Actualizar info si ya existe
         if (!user.googleId) user.googleId = googleId;
         if (!user.picture && picture) user.picture = picture;
+        this.markEmailVerified(user);
       } else {
         // Registrar nuevo usuario
         user = this.userRepository.create({
@@ -272,8 +299,7 @@ export class AuthService {
           name: name,
           googleId,
           picture,
-          // Usuarios de Google no tienen password, usamos undefined si la columna permite nulos o es opcional
-          // Si la entidad espera string explícito, habría que revisar la entidad, pero undefined suele ser seguro para 'create'
+          emailVerifiedAt: new Date(),
         });
       }
 
@@ -331,6 +357,7 @@ export class AuthService {
       ) {
         user.name = displayName;
       }
+      this.markEmailVerified(user);
     } else {
       if (!email) {
         throw new BadRequestException(
@@ -342,6 +369,7 @@ export class AuthService {
         email,
         name: this.resolveAppleDisplayName(dto, email),
         appleId,
+        emailVerifiedAt: new Date(),
       });
     }
 
@@ -382,6 +410,10 @@ export class AuthService {
 
       if (!user) {
         throw new UnauthorizedException('Invalid refresh token');
+      }
+
+      if (!user.emailVerifiedAt) {
+        throw new UnauthorizedException('Email not verified');
       }
 
       // Generate new tokens
@@ -510,6 +542,81 @@ export class AuthService {
     await this.userRepository.save(verifiedUser);
   }
 
+  // ==================== EMAIL VERIFICATION ====================
+
+  async verifyEmail(dto: VerifyEmailRequestDto): Promise<AuthResponse> {
+    const email = dto.email.trim().toLowerCase();
+    const code = dto.code.trim();
+
+    if (!this.isValidEmail(email)) {
+      throw new BadRequestException('Email inválido');
+    }
+
+    if (!/^\d{6}$/.test(code)) {
+      throw new BadRequestException('Código inválido');
+    }
+
+    const user = await this.findUserForEmailVerification(email);
+    const verifiedUser = await this.assertEmailVerificationCode(user, code);
+
+    if (
+      verifiedUser.pendingEmail &&
+      verifiedUser.pendingEmail.toLowerCase() === email
+    ) {
+      verifiedUser.email = verifiedUser.pendingEmail;
+      verifiedUser.pendingEmail = null;
+    }
+
+    verifiedUser.emailVerifiedAt = new Date();
+    this.clearEmailVerificationState(verifiedUser);
+
+    const tokens = await this.generateTokens(verifiedUser);
+    verifiedUser.refreshToken = tokens.refreshToken;
+    await this.userRepository.save(verifiedUser);
+
+    return {
+      user: this.mapUserToDto(verifiedUser),
+      tokens,
+    };
+  }
+
+  async resendEmailVerification(
+    dto: ResendEmailVerificationRequestDto,
+  ): Promise<ResendEmailVerificationResponseDto> {
+    const email = dto.email.trim().toLowerCase();
+
+    if (!this.isValidEmail(email)) {
+      throw new BadRequestException('Email inválido');
+    }
+
+    const user = await this.findUserForEmailVerification(email);
+
+    if (!user) {
+      return { message: EMAIL_VERIFICATION_GENERIC_MESSAGE };
+    }
+
+    const targetEmail = (
+      user.pendingEmail || user.email
+    ).trim().toLowerCase();
+
+    // Already verified and not changing email — silent success.
+    if (user.emailVerifiedAt && !user.pendingEmail) {
+      return { message: EMAIL_VERIFICATION_GENERIC_MESSAGE };
+    }
+
+    const now = Date.now();
+    if (
+      user.emailVerificationRequestedAt &&
+      now - user.emailVerificationRequestedAt.getTime() <
+        EMAIL_VERIFICATION_RESEND_COOLDOWN_MS
+    ) {
+      return { message: EMAIL_VERIFICATION_GENERIC_MESSAGE };
+    }
+
+    await this.issueEmailVerificationCode(user, targetEmail);
+    return { message: EMAIL_VERIFICATION_GENERIC_MESSAGE };
+  }
+
   /**
    * Validates the OTP without consuming it. Wrong codes increment attempts.
    */
@@ -567,6 +674,8 @@ export class AuthService {
       throw new NotFoundException('User not found');
     }
 
+    let emailChangeTarget: string | null = null;
+
     if (updates.email !== undefined) {
       const normalizedEmail = updates.email.trim().toLowerCase();
 
@@ -574,17 +683,28 @@ export class AuthService {
         throw new BadRequestException('Email cannot be empty');
       }
 
-      if (normalizedEmail !== user.email) {
-        const existingUser = await this.userRepository.findOne({
-          where: { email: normalizedEmail },
-        });
-
-        if (existingUser && existingUser.id !== userId) {
-          throw new ConflictException('User with this email already exists');
-        }
+      if (!this.isValidEmail(normalizedEmail)) {
+        throw new BadRequestException('Email inválido');
       }
 
-      user.email = normalizedEmail;
+      if (normalizedEmail !== user.email) {
+        const conflict = await this.userRepository.findOne({
+          where: [
+            { email: normalizedEmail },
+            { pendingEmail: normalizedEmail },
+          ],
+        });
+
+        if (conflict && conflict.id !== userId) {
+          throw new ConflictException('User with this email already exists');
+        }
+
+        user.pendingEmail = normalizedEmail;
+        emailChangeTarget = normalizedEmail;
+      } else {
+        user.pendingEmail = null;
+        this.clearEmailVerificationState(user);
+      }
     }
 
     // Update fields
@@ -601,6 +721,17 @@ export class AuthService {
     }
 
     const updatedUser = await this.userRepository.save(user);
+
+    if (emailChangeTarget) {
+      try {
+        await this.issueEmailVerificationCode(updatedUser, emailChangeTarget);
+      } catch (error) {
+        updatedUser.pendingEmail = null;
+        this.clearEmailVerificationState(updatedUser);
+        await this.userRepository.save(updatedUser);
+        throw error;
+      }
+    }
 
     return this.mapUserToDto(updatedUser);
   }
@@ -819,9 +950,111 @@ export class AuthService {
       picture: user.picture,
       googleId: user.googleId,
       appleId: user.appleId,
+      emailVerified: Boolean(user.emailVerifiedAt),
+      pendingEmail: user.pendingEmail ?? undefined,
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
     };
+  }
+
+  private markEmailVerified(user: UserEntity): void {
+    if (!user.emailVerifiedAt) {
+      user.emailVerifiedAt = new Date();
+    }
+    user.pendingEmail = null;
+    this.clearEmailVerificationState(user);
+  }
+
+  private assertEmailVerifiedForLogin(user: UserEntity): void {
+    if (user.emailVerifiedAt) {
+      return;
+    }
+
+    throw new HttpException(
+      {
+        statusCode: HttpStatus.FORBIDDEN,
+        message: 'Debes verificar tu email antes de iniciar sesión',
+        code: EMAIL_NOT_VERIFIED_CODE,
+        email: user.email,
+      },
+      HttpStatus.FORBIDDEN,
+    );
+  }
+
+  private clearEmailVerificationState(user: UserEntity): void {
+    user.emailVerificationTokenHash = null;
+    user.emailVerificationTokenExpiresAt = null;
+    user.emailVerificationAttempts = 0;
+    user.emailVerificationRequestedAt = null;
+  }
+
+  private async findUserForEmailVerification(
+    email: string,
+  ): Promise<UserEntity | null> {
+    return this.userRepository.findOne({
+      where: [{ email }, { pendingEmail: email }],
+    });
+  }
+
+  private async issueEmailVerificationCode(
+    user: UserEntity,
+    targetEmail: string,
+  ): Promise<void> {
+    const now = Date.now();
+    const code = this.generateNumericCode(EMAIL_VERIFICATION_CODE_LENGTH);
+    const codeHash = this.hashToken(code);
+
+    user.emailVerificationTokenHash = codeHash;
+    user.emailVerificationTokenExpiresAt = new Date(
+      now + EMAIL_VERIFICATION_CODE_TTL_MS,
+    );
+    user.emailVerificationAttempts = 0;
+    user.emailVerificationRequestedAt = new Date(now);
+
+    await this.userRepository.save(user);
+
+    try {
+      await this.emailService.sendEmailVerificationCode(
+        targetEmail,
+        code,
+        EMAIL_VERIFICATION_CODE_TTL_MINUTES,
+      );
+    } catch (error) {
+      this.clearEmailVerificationState(user);
+      await this.userRepository.save(user);
+      throw error;
+    }
+  }
+
+  private async assertEmailVerificationCode(
+    user: UserEntity | null,
+    code: string,
+  ): Promise<UserEntity> {
+    if (
+      !user ||
+      !user.emailVerificationTokenHash ||
+      !user.emailVerificationTokenExpiresAt
+    ) {
+      throw new BadRequestException('Código inválido o expirado');
+    }
+
+    if (user.emailVerificationTokenExpiresAt.getTime() < Date.now()) {
+      throw new BadRequestException('Código inválido o expirado');
+    }
+
+    if (user.emailVerificationAttempts >= EMAIL_VERIFICATION_MAX_ATTEMPTS) {
+      this.clearEmailVerificationState(user);
+      await this.userRepository.save(user);
+      throw new BadRequestException('Código inválido o expirado');
+    }
+
+    if (this.hashToken(code) !== user.emailVerificationTokenHash) {
+      user.emailVerificationAttempts += 1;
+      await this.userRepository.save(user);
+      throw new BadRequestException('Código inválido o expirado');
+    }
+
+    return user;
   }
 
   // Legacy method for OAuth (Google/Apple) - kept for backward compatibility

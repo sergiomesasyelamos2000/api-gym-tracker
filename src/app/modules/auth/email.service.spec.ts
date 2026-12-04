@@ -80,4 +80,28 @@ describe('EmailService (Nodemailer SMTP)', () => {
       message: 'No se pudo enviar el correo de recuperación',
     });
   });
+
+  it('sends email verification mail when SMTP is configured', async () => {
+    process.env.NODE_ENV = 'production';
+    const service = new EmailService(
+      makeConfig({
+        SMTP_HOST: 'smtp.gmail.com',
+        SMTP_PORT: '465',
+        SMTP_SECURE: 'true',
+        SMTP_USER: 'evofit.support@gmail.com',
+        SMTP_PASS: 'app-password',
+        SMTP_FROM_EMAIL: 'evofit.support@gmail.com',
+        SMTP_FROM_NAME: 'EvoFit App',
+      }),
+    );
+
+    await service.sendEmailVerificationCode('user@example.com', '654321', 10);
+
+    expect(sendMail).toHaveBeenCalledTimes(1);
+    expect(sendMail.mock.calls[0][0]).toMatchObject({
+      to: 'user@example.com',
+      subject: 'Verifica tu email en EvoFit',
+    });
+    expect(sendMail.mock.calls[0][0].html).toContain('654321');
+  });
 });

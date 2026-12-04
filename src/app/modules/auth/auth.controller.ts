@@ -5,9 +5,13 @@ import {
   LoginRequestDto,
   RefreshTokenRequestDto,
   RegisterRequestDto,
+  RegisterResponseDto,
   ResetPasswordRequestDto,
   VerifyPasswordResetRequestDto,
   VerifyPasswordResetResponseDto,
+  VerifyEmailRequestDto,
+  ResendEmailVerificationRequestDto,
+  ResendEmailVerificationResponseDto,
   UpdateUserProfileDto,
 } from '@app/entity-data-models';
 import type {
@@ -53,10 +57,31 @@ export class AuthController {
   }
 
   @Post('register')
-  @ApiOperation({ summary: 'Register new user with email and password' })
-  async register(@Body() userData: RegisterRequestDto): Promise<AuthResponse> {
-    const response = await this.authService.register(userData);
+  @ApiOperation({
+    summary:
+      'Register new user with email and password (requires email verification before JWT)',
+  })
+  async register(
+    @Body() userData: RegisterRequestDto,
+  ): Promise<RegisterResponseDto> {
+    return this.authService.register(userData);
+  }
+
+  @Post('verify-email')
+  @ApiOperation({ summary: 'Verify email OTP and issue auth tokens' })
+  async verifyEmail(
+    @Body() dto: VerifyEmailRequestDto,
+  ): Promise<AuthResponse> {
+    const response = await this.authService.verifyEmail(dto);
     return mapAuthResponseToContract(response);
+  }
+
+  @Post('resend-email-verification')
+  @ApiOperation({ summary: 'Resend email verification OTP' })
+  async resendEmailVerification(
+    @Body() dto: ResendEmailVerificationRequestDto,
+  ): Promise<ResendEmailVerificationResponseDto> {
+    return this.authService.resendEmailVerification(dto);
   }
 
   @Post('google/login')

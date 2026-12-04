@@ -34,10 +34,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     // New tokens embed name — existence check is cached (no full user row).
     if (payload.name) {
-      const exists = await this.ensureUserExists(payload.sub);
-      if (!exists) {
-        throw new UnauthorizedException('User not found');
-      }
+      await this.ensureVerifiedUserExists(payload.sub);
 
       return {
         sub: payload.sub,
@@ -50,7 +47,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     // Legacy tokens without name: one minimal select, then cache existence.
     const user = await this.userRepository.findOne({
       where: { id: payload.sub },
-      select: { id: true, email: true, name: true },
+      select: { id: true, email: true, name: true, emailVerifiedAt: true },
     });
 
     if (!user) {
@@ -60,6 +57,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     userExistenceCache.set(user.id, true);
 
+    if (!user.emailVerifiedAt) {
+      throw new UnauthorizedException('Email not verified');
+    }
+
     return {
       sub: user.id,
       id: user.id,
@@ -68,18 +69,26 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     };
   }
 
-  private async ensureUserExists(userId: string): Promise<boolean> {
+  private async ensureVerifiedUserExists(userId: string): Promise<void> {
     const cached = userExistenceCache.get(userId);
-    if (cached !== undefined) {
-      return cached;
+    if (cached === false) {
+      throw new UnauthorizedException('User not found');
     }
 
     const row = await this.userRepository.findOne({
       where: { id: userId },
-      select: { id: true },
+      select: { id: true, emailVerifiedAt: true },
     });
-    const exists = Boolean(row);
-    userExistenceCache.set(userId, exists);
-    return exists;
+
+    if (!row) {
+      userExistenceCache.set(userId, false);
+      throw new UnauthorizedException('User not found');
+    }
+
+    userExistenceCache.set(userId, true);
+
+    if (!row.emailVerifiedAt) {
+      throw new UnauthorizedException('Email not verified');
+    }
   }
 }

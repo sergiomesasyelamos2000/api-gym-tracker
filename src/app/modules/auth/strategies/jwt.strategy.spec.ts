@@ -15,8 +15,11 @@ describe('JwtStrategy', () => {
     strategy = new JwtStrategy(userRepository as any);
   });
 
-  it('trusts payload name and only checks existence by id', async () => {
-    userRepository.findOne.mockResolvedValue({ id: 'u1' });
+  it('trusts payload name and checks verified existence by id', async () => {
+    userRepository.findOne.mockResolvedValue({
+      id: 'u1',
+      emailVerifiedAt: new Date(),
+    });
 
     const result = await strategy.validate({
       sub: 'u1',
@@ -32,23 +35,43 @@ describe('JwtStrategy', () => {
     });
     expect(userRepository.findOne).toHaveBeenCalledWith({
       where: { id: 'u1' },
-      select: { id: true },
+      select: { id: true, emailVerifiedAt: true },
     });
   });
 
-  it('uses existence cache on subsequent requests', async () => {
-    userRepository.findOne.mockResolvedValue({ id: 'u1' });
+  it('rejects unverified users even when token has name', async () => {
+    userRepository.findOne.mockResolvedValue({
+      id: 'u1',
+      emailVerifiedAt: null,
+    });
 
-    await strategy.validate({
-      sub: 'u1',
-      email: 'a@b.com',
-      name: 'Ada',
-    });
-    await strategy.validate({
-      sub: 'u1',
-      email: 'a@b.com',
-      name: 'Ada',
-    });
+    await expect(
+      strategy.validate({
+        sub: 'u1',
+        email: 'a@b.com',
+        name: 'Ada',
+      }),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+
+  it('caches missing users to avoid repeat lookups', async () => {
+    userRepository.findOne.mockResolvedValue(null);
+
+    await expect(
+      strategy.validate({
+        sub: 'missing',
+        email: 'a@b.com',
+        name: 'Ada',
+      }),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+
+    await expect(
+      strategy.validate({
+        sub: 'missing',
+        email: 'a@b.com',
+        name: 'Ada',
+      }),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
 
     expect(userRepository.findOne).toHaveBeenCalledTimes(1);
   });
@@ -58,6 +81,7 @@ describe('JwtStrategy', () => {
       id: 'u1',
       email: 'a@b.com',
       name: 'Ada',
+      emailVerifiedAt: new Date(),
     });
 
     const result = await strategy.validate({
@@ -68,7 +92,7 @@ describe('JwtStrategy', () => {
     expect(result.name).toBe('Ada');
     expect(userRepository.findOne).toHaveBeenCalledWith({
       where: { id: 'u1' },
-      select: { id: true, email: true, name: true },
+      select: { id: true, email: true, name: true, emailVerifiedAt: true },
     });
   });
 

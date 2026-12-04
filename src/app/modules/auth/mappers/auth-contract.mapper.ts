@@ -13,6 +13,8 @@ export const mapUserToAuthContract = (user: {
   picture?: string;
   googleId?: string;
   appleId?: string;
+  emailVerified?: boolean;
+  pendingEmail?: string | null;
   createdAt?: Date | string;
   updatedAt?: Date | string;
 }): UserResponse => ({
@@ -22,6 +24,8 @@ export const mapUserToAuthContract = (user: {
   picture: user.picture,
   googleId: user.googleId,
   appleId: user.appleId,
+  emailVerified: user.emailVerified ?? false,
+  pendingEmail: user.pendingEmail ?? undefined,
   createdAt: toIso(user.createdAt),
   updatedAt: toIso(user.updatedAt),
 });
@@ -34,6 +38,8 @@ export const mapAuthResponseToContract = (response: {
     picture?: string;
     googleId?: string;
     appleId?: string;
+    emailVerified?: boolean;
+    pendingEmail?: string | null;
     createdAt?: Date | string;
     updatedAt?: Date | string;
   };
