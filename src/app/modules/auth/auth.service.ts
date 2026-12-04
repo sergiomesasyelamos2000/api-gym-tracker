@@ -4,10 +4,14 @@ import {
   ConflictException,
   NotFoundException,
   BadRequestException,
+  Logger,
+  Inject,
+  forwardRef,
+  Optional,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 import {
   UserEntity,
@@ -26,6 +30,14 @@ import {
   CustomMealEntity,
   ShoppingListItemEntity,
   NutritionPlanEntity,
+  FoodEntryEntity,
+  UserNutritionProfileEntity,
+  SubscriptionEntity,
+  RoutineEntity,
+  RoutineFolderEntity,
+  RoutineSessionEntity,
+  RoutineExerciseEntity,
+  SetEntity,
 } from '@app/entity-data-models';
 import type { AppleLoginDto } from '@app/entity-data-models/dtos/frontend-types';
 import type { AuthResponse, AuthTokens, UserResponse } from '@sergiomesasyelamos2000/shared';
@@ -34,6 +46,7 @@ import { OAuth2Client } from 'google-auth-library';
 import { createHash, createPublicKey, randomBytes, type JsonWebKey } from 'crypto';
 import { EmailService } from './email.service';
 import { userExistenceCache } from './utils/user-existence.cache';
+import { StripeService } from '../subscription/stripe.service';
 import * as jwt from 'jsonwebtoken';
 
 interface AppleIdentityTokenPayload extends jwt.JwtPayload {
@@ -60,6 +73,7 @@ const PASSWORD_RESET_RESEND_COOLDOWN_MS = 60 * 1000;
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
   private googleClient: OAuth2Client;
   private static appleKeysCache:
     | { expiresAt: number; keys: AppleJwk[] }
@@ -70,6 +84,9 @@ export class AuthService {
     @InjectRepository(UserEntity)
     private userRepository: Repository<UserEntity>,
     private readonly emailService: EmailService,
+    @Optional()
+    @Inject(forwardRef(() => StripeService))
+    private readonly stripeService?: StripeService,
   ) {
     this.googleClient = new OAuth2Client();
   }
@@ -597,16 +614,177 @@ export class AuthService {
       throw new NotFoundException('User not found');
     }
 
+    const subscription = await this.userRepository.manager.findOne(
+      SubscriptionEntity,
+      { where: { userId } },
+    );
+
+    await this.cancelStripeSubscriptionBestEffort(subscription);
+    await this.destroyUserCloudinaryAssetsBestEffort(userId, user.picture);
+
     await this.userRepository.manager.transaction(async (manager) => {
-      await manager.delete(FavoriteProductEntity, { userId });
-      await manager.delete(CustomProductEntity, { userId });
-      await manager.delete(CustomMealEntity, { userId });
-      await manager.delete(ShoppingListItemEntity, { userId });
-      await manager.delete(NutritionPlanEntity, { userId });
-      await manager.delete(UserEntity, { id: userId });
+      await this.purgeUserOwnedRows(manager, userId);
     });
 
     userExistenceCache.set(userId, false);
+  }
+
+  /**
+   * Explicit GDPR purge of every user-owned row. Does not rely solely on DB CASCADE.
+   */
+  private async purgeUserOwnedRows(
+    manager: EntityManager,
+    userId: string,
+  ): Promise<void> {
+    // Nutrition tables without / with weak FKs
+    await manager.delete(FavoriteProductEntity, { userId });
+    await manager.delete(ShoppingListItemEntity, { userId });
+    await manager.delete(CustomMealEntity, { userId });
+    await manager.delete(CustomProductEntity, { userId });
+    await manager.delete(FoodEntryEntity, { userId });
+    await manager.delete(UserNutritionProfileEntity, { userId });
+    await manager.delete(NutritionPlanEntity, { userId });
+
+    // Workouts: deepest children first, then routines/folders
+    const routines = await manager.find(RoutineEntity, {
+      where: { userId },
+      select: ['id'],
+    });
+    const routineIds = routines.map((routine) => routine.id);
+
+    if (routineIds.length > 0) {
+      const exercises = await manager
+        .createQueryBuilder(RoutineExerciseEntity, 're')
+        .select('re.id', 'id')
+        .where('re.routineId IN (:...routineIds)', { routineIds })
+        .getRawMany<{ id: string }>();
+      const exerciseIds = exercises.map((exercise) => exercise.id);
+
+      if (exerciseIds.length > 0) {
+        await manager
+          .createQueryBuilder()
+          .delete()
+          .from(SetEntity)
+          .where('"routineExerciseId" IN (:...exerciseIds)', { exerciseIds })
+          .execute();
+      }
+
+      await manager
+        .createQueryBuilder()
+        .delete()
+        .from(RoutineExerciseEntity)
+        .where('"routineId" IN (:...routineIds)', { routineIds })
+        .execute();
+
+      await manager
+        .createQueryBuilder()
+        .delete()
+        .from(RoutineSessionEntity)
+        .where('"routineId" IN (:...routineIds)', { routineIds })
+        .execute();
+
+      await manager.delete(RoutineEntity, { userId });
+    }
+
+    await manager.delete(RoutineFolderEntity, { userId });
+    await manager.delete(SubscriptionEntity, { userId });
+    await manager.delete(UserEntity, { id: userId });
+  }
+
+  private async cancelStripeSubscriptionBestEffort(
+    subscription: SubscriptionEntity | null,
+  ): Promise<void> {
+    const stripeSubscriptionId = subscription?.stripeSubscriptionId;
+    if (!stripeSubscriptionId || !this.stripeService) {
+      return;
+    }
+
+    try {
+      await this.stripeService.cancelSubscription(stripeSubscriptionId, true);
+      this.logger.log(
+        `Canceled Stripe subscription ${stripeSubscriptionId} during account deletion`,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Best-effort Stripe cancel failed for ${stripeSubscriptionId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
+  private async destroyUserCloudinaryAssetsBestEffort(
+    userId: string,
+    profilePicture?: string | null,
+  ): Promise<void> {
+    const urls: string[] = [];
+    if (profilePicture) {
+      urls.push(profilePicture);
+    }
+
+    try {
+      const [products, meals] = await Promise.all([
+        this.userRepository.manager.find(CustomProductEntity, {
+          where: { userId },
+          select: ['id', 'image'],
+        }),
+        this.userRepository.manager.find(CustomMealEntity, {
+          where: { userId },
+          select: ['id', 'image'],
+        }),
+      ]);
+
+      for (const product of products) {
+        if (product.image) urls.push(product.image);
+      }
+      for (const meal of meals) {
+        if (meal.image) urls.push(meal.image);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Could not load custom media for Cloudinary purge: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+
+    await Promise.all(
+      urls.map((url) => this.destroyCloudinaryUrlBestEffort(url)),
+    );
+  }
+
+  private async destroyCloudinaryUrlBestEffort(url: string): Promise<void> {
+    if (!url.includes('cloudinary.com')) {
+      return;
+    }
+
+    try {
+      const publicId = this.extractCloudinaryPublicId(url);
+      if (publicId) {
+        await cloudinary.uploader.destroy(publicId);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Cloudinary destroy failed for ${url}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
+  private extractCloudinaryPublicId(url: string): string {
+    const nutritionMatch = url.match(/nutrition\/(?:products|meals)\/[^.\/]+/);
+    if (nutritionMatch?.[0]) {
+      return nutritionMatch[0];
+    }
+
+    const profileMatch = url.match(/users\/profile\/[^.\/]+/);
+    if (profileMatch?.[0]) {
+      return profileMatch[0];
+    }
+
+    const uploadMatch = url.match(/\/upload\/(?:v\d+\/)?(.+)\.[a-zA-Z0-9]+$/);
+    return uploadMatch?.[1] || '';
   }
 
   // ==================== HELPER METHODS ====================

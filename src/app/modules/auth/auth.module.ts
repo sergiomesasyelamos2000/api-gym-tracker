@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { PassportModule } from '@nestjs/passport';
 import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -9,6 +9,7 @@ import { JwtStrategy } from './strategies/jwt.strategy';
 import { GoogleStrategy } from '../../strategies/google.strategy';
 import { UserEntity } from '@app/entity-data-models';
 import { EmailService } from './email.service';
+import { SubscriptionModule } from '../subscription/subscription.module';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { EmailService } from './email.service';
       },
     }),
     TypeOrmModule.forFeature([UserEntity]),
+    forwardRef(() => SubscriptionModule),
   ],
   controllers: [AuthController],
   providers: [AuthService, JwtStrategy, GoogleStrategy, EmailService],

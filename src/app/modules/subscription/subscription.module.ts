@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ConfigModule } from '@nestjs/config';
 import {
@@ -23,10 +23,10 @@ import { AuthModule } from '../auth/auth.module';
       CustomMealEntity,
     ]),
     ConfigModule,
-    AuthModule, // For JwtAuthGuard and CurrentUser decorator
+    forwardRef(() => AuthModule), // JwtAuthGuard / CurrentUser; circular with account deletion Stripe cancel
   ],
   controllers: [SubscriptionController, PurchasesController],
   providers: [SubscriptionService, StripeService, SubscriptionGuard],
-  exports: [SubscriptionService, SubscriptionGuard], // Export to use in other modules
+  exports: [SubscriptionService, SubscriptionGuard, StripeService],
 })
 export class SubscriptionModule {}
