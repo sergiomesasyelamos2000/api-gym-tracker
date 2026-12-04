@@ -48,7 +48,6 @@ import { DiaryService } from './services/diary.service';
 import { ShoppingListService } from './services/shopping-list.service';
 import { ProfileService } from './services/profile.service';
 import { NutritionPlanService } from './services/nutrition-plan.service';
-import { resolveNutritionUserId } from './nutrition-auth.util';
 
 @Controller('nutrition')
 @UseGuards(JwtAuthGuard)
@@ -69,19 +68,13 @@ export class NutritionController {
     @CurrentUser() user: CurrentUserData,
     @Body('text') text: string,
     @Body('history') history?: Array<{ role: string; content: string }>,
-    @Body('userId') requestedUserId?: string,
   ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.nutritionService.chat(text, history, userId);
+    return this.nutritionService.chat(text, history, user.id);
   }
 
-  @Get('usage/:userId')
-  async getChatUsage(
-    @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
-  ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.nutritionService.getChatUsage(userId);
+  @Get('usage')
+  async getChatUsage(@CurrentUser() user: CurrentUserData) {
+    return this.nutritionService.getChatUsage(user.id);
   }
 
   @Post('photo')
@@ -102,8 +95,7 @@ export class NutritionController {
     @CurrentUser() user: CurrentUserData,
     @Body() body: BarcodeScanDto,
   ) {
-    const userId = resolveNutritionUserId(user.id, body.userId);
-    return this.productService.scanCode(body.code, userId);
+    return this.productService.scanCode(body.code, user.id);
   }
 
   @Get('products/search')
@@ -188,13 +180,9 @@ export class NutritionController {
 
   // ==================== USER PROFILE ENDPOINTS ====================
 
-  @Get('profile/:userId')
-  async getUserProfile(
-    @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
-  ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.profileService.getUserProfile(userId);
+  @Get('profile')
+  async getUserProfile(@CurrentUser() user: CurrentUserData) {
+    return this.profileService.getUserProfile(user.id);
   }
 
   @Post('profile')
@@ -203,7 +191,7 @@ export class NutritionController {
     @Body() dto: CreateUserNutritionProfileDto,
   ) {
     try {
-      dto.userId = resolveNutritionUserId(user.id, dto.userId);
+      dto.userId = user.id;
       return await this.profileService.createUserProfile(dto);
     } catch (error) {
       if (error instanceof BadRequestException) {
@@ -216,24 +204,20 @@ export class NutritionController {
     }
   }
 
-  @Put('profile/:userId')
+  @Put('profile')
   async updateUserProfile(
     @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
     @Body() dto: UpdateUserNutritionProfileDto,
   ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.profileService.updateUserProfile(userId, dto);
+    return this.profileService.updateUserProfile(user.id, dto);
   }
 
-  @Put('profile/:userId/goals')
+  @Put('profile/goals')
   async updateMacroGoals(
     @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
     @Body() dto: UpdateMacroGoalsDto,
   ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.profileService.updateMacroGoals(userId, dto);
+    return this.profileService.updateMacroGoals(user.id, dto);
   }
 
   // ==================== FOOD DIARY ENDPOINTS ====================
@@ -243,40 +227,34 @@ export class NutritionController {
     @CurrentUser() user: CurrentUserData,
     @Body() dto: CreateFoodEntryDto,
   ) {
-    dto.userId = resolveNutritionUserId(user.id, dto.userId);
+    dto.userId = user.id;
     return this.diaryService.addFoodEntry(dto);
   }
 
-  // IMPORTANT: Specific routes (weekly, monthly) must come BEFORE generic routes (:date)
-  @Get('diary/:userId/weekly')
+  // Static diary routes before :date
+  @Get('diary/weekly')
   async getWeeklySummary(
     @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
     @Query('startDate') startDate: string,
   ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.diaryService.getWeeklySummary(userId, startDate);
+    return this.diaryService.getWeeklySummary(user.id, startDate);
   }
 
-  @Get('diary/:userId/monthly')
+  @Get('diary/monthly')
   async getMonthlySummary(
     @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
     @Query('year') year: number,
     @Query('month') month: number,
   ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.diaryService.getMonthlySummary(userId, year, month);
+    return this.diaryService.getMonthlySummary(user.id, year, month);
   }
 
-  @Get('diary/:userId/:date')
+  @Get('diary/:date')
   async getDailyEntries(
     @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
     @Param('date') date: string,
   ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.diaryService.getDailyEntries(userId, date);
+    return this.diaryService.getDailyEntries(user.id, date);
   }
 
   @Put('diary/:entryId')
@@ -285,18 +263,15 @@ export class NutritionController {
     @Body() dto: UpdateFoodEntryDto,
     @CurrentUser() user: CurrentUserData,
   ) {
-    const userId = resolveNutritionUserId(user.id, dto.userId);
-    return this.diaryService.updateFoodEntry(entryId, dto, userId);
+    return this.diaryService.updateFoodEntry(entryId, dto, user.id);
   }
 
   @Delete('diary/:entryId')
   async deleteFoodEntry(
     @Param('entryId') entryId: string,
     @CurrentUser() user: CurrentUserData,
-    @Query('userId') requestedUserId?: string,
   ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.diaryService.deleteFoodEntry(entryId, userId);
+    return this.diaryService.deleteFoodEntry(entryId, user.id);
   }
 
   // ==================== SHOPPING LIST ENDPOINTS ====================
@@ -306,17 +281,32 @@ export class NutritionController {
     @CurrentUser() user: CurrentUserData,
     @Body() dto: CreateShoppingListItemDto,
   ) {
-    dto.userId = resolveNutritionUserId(user.id, dto.userId);
+    dto.userId = user.id;
     return this.shoppingListService.addToShoppingList(dto);
   }
 
-  @Get('shopping-list/:userId')
-  async getShoppingList(
+  @Get('shopping-list')
+  async getShoppingList(@CurrentUser() user: CurrentUserData) {
+    return this.shoppingListService.getShoppingList(user.id);
+  }
+
+  // Static deletes before :itemId
+  @Delete('shopping-list/purchased')
+  async clearPurchasedItems(@CurrentUser() user: CurrentUserData) {
+    return this.shoppingListService.clearPurchasedItems(user.id);
+  }
+
+  @Delete('shopping-list/all')
+  async clearShoppingList(@CurrentUser() user: CurrentUserData) {
+    return this.shoppingListService.clearShoppingList(user.id);
+  }
+
+  @Put('shopping-list/:itemId/toggle')
+  async togglePurchased(
     @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
+    @Param('itemId') itemId: string,
   ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.shoppingListService.getShoppingList(userId);
+    return this.shoppingListService.togglePurchased(itemId, user.id);
   }
 
   @Put('shopping-list/:itemId')
@@ -325,46 +315,19 @@ export class NutritionController {
     @Body() dto: UpdateShoppingListItemDto,
     @CurrentUser() user: CurrentUserData,
   ) {
-    const userId = resolveNutritionUserId(user.id, dto.userId);
-    return this.shoppingListService.updateShoppingListItem(itemId, dto, userId);
-  }
-
-  @Put('shopping-list/:userId/:itemId/toggle')
-  async togglePurchased(
-    @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
-    @Param('itemId') itemId: string,
-  ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.shoppingListService.togglePurchased(itemId, userId);
+    return this.shoppingListService.updateShoppingListItem(
+      itemId,
+      dto,
+      user.id,
+    );
   }
 
   @Delete('shopping-list/:itemId')
   async deleteShoppingListItem(
     @Param('itemId') itemId: string,
     @CurrentUser() user: CurrentUserData,
-    @Query('userId') requestedUserId?: string,
   ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.shoppingListService.deleteShoppingListItem(itemId, userId);
-  }
-
-  @Delete('shopping-list/:userId/purchased')
-  async clearPurchasedItems(
-    @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
-  ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.shoppingListService.clearPurchasedItems(userId);
-  }
-
-  @Delete('shopping-list/:userId/all')
-  async clearShoppingList(
-    @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
-  ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.shoppingListService.clearShoppingList(userId);
+    return this.shoppingListService.deleteShoppingListItem(itemId, user.id);
   }
 
   // ==================== FAVORITES ENDPOINTS ====================
@@ -374,47 +337,40 @@ export class NutritionController {
     @CurrentUser() user: CurrentUserData,
     @Body() dto: CreateFavoriteProductDto,
   ) {
-    dto.userId = resolveNutritionUserId(user.id, dto.userId);
+    dto.userId = user.id;
     return this.productService.addFavorite(dto);
   }
 
-  @Get('favorites/:userId')
-  async getFavorites(
-    @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
-  ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.productService.getFavorites(userId);
+  @Get('favorites')
+  async getFavorites(@CurrentUser() user: CurrentUserData) {
+    return this.productService.getFavorites(user.id);
   }
 
-  @Get('favorites/:userId/check/:productCode')
+  @Get('favorites/check/:productCode')
   async isFavorite(
     @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
     @Param('productCode') productCode: string,
   ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.productService.isFavorite(userId, productCode);
+    return this.productService.isFavorite(user.id, productCode);
   }
 
-  @Delete('favorites/:userId/product/:productCode')
-  async removeFavoriteByProductCode(
-    @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
-    @Param('productCode') productCode: string,
-  ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.productService.removeFavoriteByProductCode(userId, productCode);
-  }
-
-  @Get('favorites/:userId/search')
+  @Get('favorites/search')
   async searchFavorites(
     @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
     @Query('query') query: string,
   ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.productService.searchFavorites(userId, query);
+    return this.productService.searchFavorites(user.id, query);
+  }
+
+  @Delete('favorites/product/:productCode')
+  async removeFavoriteByProductCode(
+    @CurrentUser() user: CurrentUserData,
+    @Param('productCode') productCode: string,
+  ) {
+    return this.productService.removeFavoriteByProductCode(
+      user.id,
+      productCode,
+    );
   }
 
   // ==================== CUSTOM PRODUCTS ENDPOINTS ====================
@@ -426,27 +382,29 @@ export class NutritionController {
     @CurrentUser() user: CurrentUserData,
     @Body() dto: CreateCustomProductDto,
   ) {
-    dto.userId = resolveNutritionUserId(user.id, dto.userId);
+    dto.userId = user.id;
     return this.productService.createCustomProduct(dto);
   }
 
-  @Get('custom-products/:userId')
-  async getCustomProducts(
-    @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
-  ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.productService.getCustomProducts(userId);
+  @Get('custom-products')
+  async getCustomProducts(@CurrentUser() user: CurrentUserData) {
+    return this.productService.getCustomProducts(user.id);
   }
 
-  @Get('custom-products/:userId/:productId')
+  @Get('custom-products/search')
+  async searchCustomProducts(
+    @CurrentUser() user: CurrentUserData,
+    @Query('query') query: string,
+  ) {
+    return this.productService.searchCustomProducts(user.id, query);
+  }
+
+  @Get('custom-products/:productId')
   async getCustomProductById(
     @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
     @Param('productId') productId: string,
   ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.productService.getCustomProductById(userId, productId);
+    return this.productService.getCustomProductById(user.id, productId);
   }
 
   @Put('custom-products/:productId')
@@ -455,28 +413,15 @@ export class NutritionController {
     @Body() dto: UpdateCustomProductDto,
     @CurrentUser() user: CurrentUserData,
   ) {
-    const userId = resolveNutritionUserId(user.id, dto.userId);
-    return this.productService.updateCustomProduct(productId, dto, userId);
+    return this.productService.updateCustomProduct(productId, dto, user.id);
   }
 
   @Delete('custom-products/:productId')
   async deleteCustomProduct(
     @Param('productId') productId: string,
     @CurrentUser() user: CurrentUserData,
-    @Query('userId') requestedUserId?: string,
   ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.productService.deleteCustomProduct(productId, userId);
-  }
-
-  @Get('custom-products/:userId/search')
-  async searchCustomProducts(
-    @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
-    @Query('query') query: string,
-  ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.productService.searchCustomProducts(userId, query);
+    return this.productService.deleteCustomProduct(productId, user.id);
   }
 
   // ==================== CUSTOM MEALS ENDPOINTS ====================
@@ -488,27 +433,29 @@ export class NutritionController {
     @CurrentUser() user: CurrentUserData,
     @Body() dto: CreateCustomMealDto,
   ) {
-    dto.userId = resolveNutritionUserId(user.id, dto.userId);
+    dto.userId = user.id;
     return this.mealService.createCustomMeal(dto);
   }
 
-  @Get('custom-meals/:userId')
-  async getCustomMeals(
-    @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
-  ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.mealService.getCustomMeals(userId);
+  @Get('custom-meals')
+  async getCustomMeals(@CurrentUser() user: CurrentUserData) {
+    return this.mealService.getCustomMeals(user.id);
   }
 
-  @Get('custom-meals/:userId/:mealId')
+  @Get('custom-meals/search')
+  async searchCustomMeals(
+    @CurrentUser() user: CurrentUserData,
+    @Query('query') query: string,
+  ) {
+    return this.mealService.searchCustomMeals(user.id, query);
+  }
+
+  @Get('custom-meals/:mealId')
   async getCustomMealById(
     @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
     @Param('mealId') mealId: string,
   ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.mealService.getCustomMealById(userId, mealId);
+    return this.mealService.getCustomMealById(user.id, mealId);
   }
 
   @Put('custom-meals/:mealId')
@@ -517,38 +464,23 @@ export class NutritionController {
     @Body() dto: UpdateCustomMealDto,
     @CurrentUser() user: CurrentUserData,
   ) {
-    const userId = resolveNutritionUserId(user.id, dto.userId);
-    return this.mealService.updateCustomMeal(mealId, dto, userId);
+    return this.mealService.updateCustomMeal(mealId, dto, user.id);
   }
 
   @Delete('custom-meals/:mealId')
   async deleteCustomMeal(
     @Param('mealId') mealId: string,
     @CurrentUser() user: CurrentUserData,
-    @Query('userId') requestedUserId?: string,
   ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.mealService.deleteCustomMeal(mealId, userId);
+    return this.mealService.deleteCustomMeal(mealId, user.id);
   }
 
   @Post('custom-meals/:mealId/duplicate')
   async duplicateCustomMeal(
     @Param('mealId') mealId: string,
     @CurrentUser() user: CurrentUserData,
-    @Query('userId') requestedUserId?: string,
   ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.mealService.duplicateCustomMeal(mealId, userId);
-  }
-
-  @Get('custom-meals/:userId/search')
-  async searchCustomMeals(
-    @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
-    @Query('query') query: string,
-  ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.mealService.searchCustomMeals(userId, query);
+    return this.mealService.duplicateCustomMeal(mealId, user.id);
   }
 
   // ==================== NUTRITION PLANS ENDPOINTS ====================
@@ -558,7 +490,7 @@ export class NutritionController {
     @CurrentUser() user: CurrentUserData,
     @Body() dto: GenerateNutritionPlanDto,
   ) {
-    dto.userId = resolveNutritionUserId(user.id, dto.userId);
+    dto.userId = user.id;
     return this.nutritionPlanService.generateFromAi(dto);
   }
 
@@ -567,36 +499,26 @@ export class NutritionController {
     @CurrentUser() user: CurrentUserData,
     @Body() dto: CreateNutritionPlanDto,
   ) {
-    dto.userId = resolveNutritionUserId(user.id, dto.userId);
+    dto.userId = user.id;
     return this.nutritionPlanService.create(dto);
   }
 
-  @Get('plans/:userId/active')
-  async getActiveNutritionPlan(
-    @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
-  ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.nutritionPlanService.findActiveByUser(userId);
+  @Get('plans/active')
+  async getActiveNutritionPlan(@CurrentUser() user: CurrentUserData) {
+    return this.nutritionPlanService.findActiveByUser(user.id);
   }
 
-  @Get('plans/:userId')
-  async getNutritionPlans(
-    @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
-  ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.nutritionPlanService.findAllByUser(userId);
+  @Get('plans')
+  async getNutritionPlans(@CurrentUser() user: CurrentUserData) {
+    return this.nutritionPlanService.findAllByUser(user.id);
   }
 
-  @Get('plans/:userId/:planId')
+  @Get('plans/:planId')
   async getNutritionPlanById(
     @CurrentUser() user: CurrentUserData,
-    @Param('userId') requestedUserId: string,
     @Param('planId') planId: string,
   ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.nutritionPlanService.findById(userId, planId);
+    return this.nutritionPlanService.findById(user.id, planId);
   }
 
   @Put('plans/:planId')
@@ -605,27 +527,22 @@ export class NutritionController {
     @Body() dto: UpdateNutritionPlanDto,
     @CurrentUser() user: CurrentUserData,
   ) {
-    const userId = resolveNutritionUserId(user.id, dto.userId);
-    return this.nutritionPlanService.update(planId, dto, userId);
+    return this.nutritionPlanService.update(planId, dto, user.id);
   }
 
   @Put('plans/:planId/activate')
   async activateNutritionPlan(
     @Param('planId') planId: string,
     @CurrentUser() user: CurrentUserData,
-    @Query('userId') requestedUserId?: string,
   ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.nutritionPlanService.activate(planId, userId);
+    return this.nutritionPlanService.activate(planId, user.id);
   }
 
   @Delete('plans/:planId')
   async deleteNutritionPlan(
     @Param('planId') planId: string,
     @CurrentUser() user: CurrentUserData,
-    @Query('userId') requestedUserId?: string,
   ) {
-    const userId = resolveNutritionUserId(user.id, requestedUserId);
-    return this.nutritionPlanService.delete(planId, userId);
+    return this.nutritionPlanService.delete(planId, user.id);
   }
 }
