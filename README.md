@@ -168,40 +168,16 @@ graph TB
 
 ## ⚙️ Configuration
 
-Create a `.env` file in the root directory with the following variables:
+Environment variables are documented in [`.env.example`](.env.example) (industry standard template — commit the example, never commit `.env`).
 
-```env
-# Server Configuration
-PORT=3000
-NODE_ENV=development
-
-# Database Configuration
-DATABASE_HOST=postgres          # Use 'localhost' if running locally
-DATABASE_PORT=5432
-DATABASE_USER=postgres
-DATABASE_PASSWORD=postgres
-DATABASE_NAME=gym_db
-
-# JWT & Security
-JWT_SECRET=your_super_secret_key_change_in_production
-JWT_EXPIRATION=7d
-
-# External APIs
-GEMINI_API_KEY=your_gemini_api_key
-CLOUDINARY_CLOUD_NAME=your_cloudinary_name
-CLOUDINARY_API_KEY=your_cloudinary_key
-CLOUDINARY_API_SECRET=your_cloudinary_secret
-
-# Product search — Open Food Facts Search-a-licious (recommended primary)
-# Official full-text search for OFF data (ODbL). Enabled by default; set false as kill-switch.
-# Docs: https://openfoodfacts.github.io/search-a-licious/
-SEARCH_ALICIOUS_ENABLED=true
-SEARCH_ALICIOUS_BASE_URL=https://search.openfoodfacts.org
-
-# Redis Configuration (Optional - defaults shown)
-REDIS_HOST=redis               # Use 'localhost' if running locally
-REDIS_PORT=6379
+```bash
+cp .env.example .env
+# Edit .env with real values. Generate JWT_SECRET: openssl rand -base64 32
 ```
+
+**Required to boot locally** (without `DATABASE_URL`): `JWT_SECRET`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`. Docker Compose sets DB host/credentials for the `api` service; still provide `JWT_SECRET` in `.env`.
+
+Optional groups (SMTP, Stripe, Apple IAP, Cloudinary, AI keys, nutrition providers) are listed with comments in `.env.example`.
 
 ### Product search providers (Open Food Facts)
 
@@ -648,6 +624,7 @@ api-gym-tracker/
 │   ├── dashboards/          # Dashboard definitions
 │   └── datasources/         # Data source configs
 ├── scripts/                  # Utility scripts
+├── .env.example             # Env template (copy to .env)
 ├── docker-compose.yml       # Docker orchestration
 ├── Dockerfile              # Container definition
 └── README.md              # This file
