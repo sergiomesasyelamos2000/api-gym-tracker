@@ -1,10 +1,10 @@
 import { UserEntity } from '@app/entity-data-models';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { Repository } from 'typeorm';
+import { ENV } from '../../../../environments/environment';
 import { userExistenceCache } from '../utils/user-existence.cache';
 
 export interface JwtPayload {
@@ -18,13 +18,11 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(
     @InjectRepository(UserEntity)
     private userRepository: Repository<UserEntity>,
-    private configService: ConfigService,
   ) {
-    const secret = configService.get<string>('JWT_SECRET') || 'super-secret';
-
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
-      secretOrKey: secret,
+      // Fail closed: ENV.JWT_SECRET throws at boot if unset (no weak fallback).
+      secretOrKey: ENV.JWT_SECRET,
       ignoreExpiration: false,
     });
   }

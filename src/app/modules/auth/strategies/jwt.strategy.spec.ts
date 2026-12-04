@@ -6,19 +6,13 @@ describe('JwtStrategy', () => {
   const userRepository = {
     findOne: jest.fn(),
   };
-  const configService = {
-    get: jest.fn().mockReturnValue('test-secret'),
-  };
 
   let strategy: JwtStrategy;
 
   beforeEach(() => {
     jest.clearAllMocks();
     userExistenceCache.clear();
-    strategy = new JwtStrategy(
-      userRepository as any,
-      configService as any,
-    );
+    strategy = new JwtStrategy(userRepository as any);
   });
 
   it('trusts payload name and only checks existence by id', async () => {
