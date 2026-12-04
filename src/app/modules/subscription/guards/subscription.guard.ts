@@ -34,7 +34,7 @@ export class SubscriptionGuard implements CanActivate {
     const userId = user?.id || user?.sub;
 
     if (!userId || typeof userId !== 'string') {
-      throw new UnauthorizedException('User not authenticated');
+      throw new UnauthorizedException('Usuario no autenticado');
     }
 
     // Check if user has access to the feature
@@ -45,7 +45,7 @@ export class SubscriptionGuard implements CanActivate {
 
     if (!hasAccess) {
       throw new ForbiddenException(
-        `This feature requires a premium subscription. Feature: ${feature}`,
+        `Esta función requiere una suscripción premium. Función: ${feature}`,
       );
     }
 

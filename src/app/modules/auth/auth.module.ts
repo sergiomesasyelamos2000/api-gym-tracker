@@ -6,7 +6,10 @@ import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { GoogleStrategy } from '../../strategies/google.strategy';
-import { UserEntity } from '@app/entity-data-models';
+import {
+  PendingRegistrationEntity,
+  UserEntity,
+} from '@app/entity-data-models';
 import { EmailService } from './email.service';
 import { SubscriptionModule } from '../subscription/subscription.module';
 import { ENV } from '../../../environments/environment';
@@ -19,7 +22,7 @@ import { ENV } from '../../../environments/environment';
       secret: ENV.JWT_SECRET,
       signOptions: { expiresIn: '1d' }, // Default for access tokens
     }),
-    TypeOrmModule.forFeature([UserEntity]),
+    TypeOrmModule.forFeature([UserEntity, PendingRegistrationEntity]),
     forwardRef(() => SubscriptionModule),
   ],
   controllers: [AuthController],

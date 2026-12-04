@@ -131,7 +131,7 @@ export class SubscriptionService {
     const priceId = this.getPriceIdForPlan(dto.planId);
     if (!priceId) {
       throw new BadRequestException(
-        `Stripe price not configured for plan: ${dto.planId}`,
+        `Precio de Stripe no configurado para el plan: ${dto.planId}`,
       );
     }
 
@@ -170,7 +170,7 @@ export class SubscriptionService {
     const session = await this.stripeService.getCheckoutSession(sessionId);
 
     if (session.payment_status !== 'paid') {
-      throw new BadRequestException('Payment not completed');
+      throw new BadRequestException('Pago no completado');
     }
 
     const subscription = await this.subscriptionRepository.findOne({
@@ -178,13 +178,13 @@ export class SubscriptionService {
     });
 
     if (!subscription) {
-      throw new NotFoundException('Subscription not found');
+      throw new NotFoundException('Suscripción no encontrada');
     }
 
     // Update subscription based on session metadata
     const planId = session.metadata?.planId as SubscriptionPlan;
     if (!planId) {
-      throw new BadRequestException('Plan information missing from session');
+      throw new BadRequestException('Falta la información del plan en la sesión');
     }
 
     const isLifetime = planId === SubscriptionPlan.LIFETIME;
@@ -208,7 +208,7 @@ export class SubscriptionService {
       } else if (session.subscription && typeof session.subscription === 'object') {
         stripeSubscription = session.subscription;
       } else {
-        throw new BadRequestException('Subscription information missing from session');
+        throw new BadRequestException('Falta la información de suscripción en la sesión');
       }
 
       // Buscar las fechas del período - pueden estar en diferentes lugares según la versión de la API
@@ -227,7 +227,7 @@ export class SubscriptionService {
 
       if (!periodStart || !periodEnd) {
         this.logger.error(`Missing period dates in subscription: ${JSON.stringify(stripeSubscription)}`);
-        throw new BadRequestException('Invalid subscription data from Stripe');
+        throw new BadRequestException('Datos de suscripción de Stripe inválidos');
       }
 
       subscription.plan = planId;
@@ -241,7 +241,7 @@ export class SubscriptionService {
       // Validar que las fechas son válidas
       if (isNaN(subscription.currentPeriodStart.getTime()) || isNaN(subscription.currentPeriodEnd.getTime())) {
         this.logger.error(`Invalid dates - periodStart: ${periodStart}, periodEnd: ${periodEnd}`);
-        throw new BadRequestException('Invalid subscription period dates');
+        throw new BadRequestException('Fechas del periodo de suscripción inválidas');
       }
 
       subscription.price = (stripeSubscription.items?.data?.[0]?.price?.unit_amount ?? 0) / 100;
@@ -292,7 +292,7 @@ export class SubscriptionService {
 
     if (!candidate) {
       throw new BadRequestException(
-        'No se encontro ninguna compra valida de Apple para los productos configurados',
+        'No se encontró ninguna compra válida de Apple para los productos configurados',
       );
     }
 
@@ -404,19 +404,19 @@ export class SubscriptionService {
     });
 
     if (!subscription) {
-      throw new NotFoundException('Subscription not found');
+      throw new NotFoundException('Suscripción no encontrada');
     }
 
     if (subscription.plan === SubscriptionPlan.FREE) {
-      throw new BadRequestException('Cannot cancel free subscription');
+      throw new BadRequestException('No se puede cancelar una suscripción gratuita');
     }
 
     if (subscription.plan === SubscriptionPlan.LIFETIME) {
-      throw new BadRequestException('Cannot cancel lifetime subscription');
+      throw new BadRequestException('No se puede cancelar una suscripción de por vida');
     }
 
     if (!subscription.stripeSubscriptionId) {
-      throw new BadRequestException('No active Stripe subscription');
+      throw new BadRequestException('No hay una suscripción activa de Stripe');
     }
 
     // Cancel in Stripe
@@ -453,15 +453,15 @@ export class SubscriptionService {
     });
 
     if (!subscription) {
-      throw new NotFoundException('Subscription not found');
+      throw new NotFoundException('Suscripción no encontrada');
     }
 
     if (!subscription.cancelAtPeriodEnd) {
-      throw new BadRequestException('Subscription is not set to cancel');
+      throw new BadRequestException('La suscripción no está programada para cancelarse');
     }
 
     if (!subscription.stripeSubscriptionId) {
-      throw new BadRequestException('No Stripe subscription to reactivate');
+      throw new BadRequestException('No hay una suscripción de Stripe para reactivar');
     }
 
     // Reactivate in Stripe
@@ -490,7 +490,7 @@ export class SubscriptionService {
     });
 
     if (!subscription || !subscription.stripeCustomerId) {
-      throw new NotFoundException('No Stripe customer found');
+      throw new NotFoundException('No se encontró un cliente de Stripe');
     }
 
     const frontendUrl = this.configService.get<string>('FRONTEND_URL') || 'http://localhost:8081';
@@ -977,7 +977,7 @@ export class SubscriptionService {
       case SubscriptionPlan.LIFETIME:
         return this.configService.get<string>('STRIPE_LIFETIME_PRICE_ID') || '';
       default:
-        throw new BadRequestException('Invalid plan');
+        throw new BadRequestException('Plan inválido');
     }
   }
 

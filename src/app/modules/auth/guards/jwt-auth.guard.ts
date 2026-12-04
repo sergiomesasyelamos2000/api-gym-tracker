@@ -26,7 +26,7 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     status?: any,
   ): TUser {
     if (err || !user) {
-      throw err || new UnauthorizedException('Authentication failed');
+      throw err || new UnauthorizedException('Autenticación fallida');
     }
 
     return user;

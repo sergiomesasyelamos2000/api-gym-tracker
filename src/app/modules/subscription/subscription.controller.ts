@@ -116,11 +116,11 @@ export class SubscriptionController {
     @Headers('stripe-signature') signature: string,
   ): Promise<{ received: boolean }> {
     if (!signature) {
-      throw new BadRequestException('Missing stripe-signature header');
+      throw new BadRequestException('Falta la cabecera stripe-signature');
     }
 
     if (!req.rawBody) {
-      throw new BadRequestException('Missing raw body');
+      throw new BadRequestException('Falta el cuerpo de la petición');
     }
 
     try {
@@ -133,7 +133,7 @@ export class SubscriptionController {
 
       return { received: true };
     } catch (error) {
-      throw new BadRequestException(`Webhook Error: ${error.message}`);
+      throw new BadRequestException(`Error del webhook: ${error.message}`);
     }
   }
 }

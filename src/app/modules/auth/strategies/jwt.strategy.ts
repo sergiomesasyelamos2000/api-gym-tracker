@@ -29,7 +29,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
   async validate(payload: JwtPayload) {
     if (!payload?.sub || !payload?.email) {
-      throw new UnauthorizedException('Invalid token payload');
+      throw new UnauthorizedException('Token inválido');
     }
 
     // New tokens embed name — existence check is cached (no full user row).
@@ -52,13 +52,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     if (!user) {
       userExistenceCache.set(payload.sub, false);
-      throw new UnauthorizedException('User not found');
+      throw new UnauthorizedException('Usuario no encontrado');
     }
 
     userExistenceCache.set(user.id, true);
 
     if (!user.emailVerifiedAt) {
-      throw new UnauthorizedException('Email not verified');
+      throw new UnauthorizedException('Email no verificado');
     }
 
     return {
@@ -72,7 +72,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   private async ensureVerifiedUserExists(userId: string): Promise<void> {
     const cached = userExistenceCache.get(userId);
     if (cached === false) {
-      throw new UnauthorizedException('User not found');
+      throw new UnauthorizedException('Usuario no encontrado');
     }
 
     const row = await this.userRepository.findOne({
@@ -82,13 +82,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     if (!row) {
       userExistenceCache.set(userId, false);
-      throw new UnauthorizedException('User not found');
+      throw new UnauthorizedException('Usuario no encontrado');
     }
 
     userExistenceCache.set(userId, true);
 
     if (!row.emailVerifiedAt) {
-      throw new UnauthorizedException('Email not verified');
+      throw new UnauthorizedException('Email no verificado');
     }
   }
 }

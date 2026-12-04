@@ -17,6 +17,7 @@ import { EntityManager, Repository } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 import {
   UserEntity,
+  PendingRegistrationEntity,
   ForgotPasswordRequestDto,
   ForgotPasswordResponseDto,
   LoginRequestDto,
@@ -86,6 +87,7 @@ const EMAIL_VERIFICATION_CODE_TTL_MINUTES = 10;
 const EMAIL_VERIFICATION_CODE_LENGTH = 6;
 const EMAIL_VERIFICATION_MAX_ATTEMPTS = 5;
 const EMAIL_VERIFICATION_RESEND_COOLDOWN_MS = 60 * 1000;
+const PENDING_REGISTRATION_TTL_MS = 24 * 60 * 60 * 1000;
 const EMAIL_VERIFICATION_GENERIC_MESSAGE =
   'Si el email existe, recibirás un código de verificación.';
 
@@ -101,6 +103,8 @@ export class AuthService {
     private jwtService: JwtService,
     @InjectRepository(UserEntity)
     private userRepository: Repository<UserEntity>,
+    @InjectRepository(PendingRegistrationEntity)
+    private pendingRegistrationRepository: Repository<PendingRegistrationEntity>,
     private readonly emailService: EmailService,
     @Optional()
     @Inject(forwardRef(() => StripeService))
@@ -171,33 +175,43 @@ export class AuthService {
 
     this.assertStrongPassword(password);
 
-    // Check if user already exists
     const existingUser = await this.userRepository.findOne({
       where: { email },
     });
 
     if (existingUser) {
-      throw new ConflictException('User with this email already exists');
+      throw new ConflictException(
+        'Ya existe un usuario con este correo electrónico. Inicia sesión o recupera tu contraseña.',
+      );
     }
 
-    // Hash password
     const hashedPassword = await bcrypt.hash(password, 10);
+    const now = Date.now();
 
-    // Create unverified user — JWT only after email OTP.
-    const newUser = this.userRepository.create({
-      email,
-      password: hashedPassword,
-      name,
-      emailVerifiedAt: null,
-      emailVerificationAttempts: 0,
+    let pending = await this.pendingRegistrationRepository.findOne({
+      where: { email },
     });
 
-    const savedUser = await this.userRepository.save(newUser);
+    if (pending) {
+      pending.name = name;
+      pending.passwordHash = hashedPassword;
+      pending.expiresAt = new Date(now + PENDING_REGISTRATION_TTL_MS);
+    } else {
+      pending = this.pendingRegistrationRepository.create({
+        email,
+        name,
+        passwordHash: hashedPassword,
+        emailVerificationAttempts: 0,
+        expiresAt: new Date(now + PENDING_REGISTRATION_TTL_MS),
+      });
+    }
+
+    pending = await this.pendingRegistrationRepository.save(pending);
 
     try {
-      await this.issueEmailVerificationCode(savedUser, email);
+      await this.issuePendingRegistrationCode(pending, email);
     } catch (error) {
-      await this.userRepository.delete(savedUser.id);
+      await this.pendingRegistrationRepository.delete(pending.id);
       throw error;
     }
 
@@ -277,7 +291,7 @@ export class AuthService {
       const payload = ticket.getPayload();
 
       if (!payload) {
-        throw new UnauthorizedException('Invalid Google Token payload');
+        throw new UnauthorizedException('Token de Google inválido');
       }
 
       const { email, name, picture, sub: googleId } = payload;
@@ -316,7 +330,7 @@ export class AuthService {
       };
     } catch (error) {
       console.error('Google Auth Error:', error);
-      throw new UnauthorizedException('Invalid Google Token');
+      throw new UnauthorizedException('Token de Google inválido');
     }
   }
 
@@ -324,7 +338,7 @@ export class AuthService {
 
   async appleLogin(dto: AppleLoginDto): Promise<AuthResponse> {
     if (!dto.identityToken) {
-      throw new BadRequestException('Apple identity token is required');
+      throw new BadRequestException('Se requiere el token de identidad de Apple');
     }
 
     const payload = await this.verifyAppleIdentityToken(dto.identityToken);
@@ -409,11 +423,11 @@ export class AuthService {
       });
 
       if (!user) {
-        throw new UnauthorizedException('Invalid refresh token');
+        throw new UnauthorizedException('Token de actualización inválido');
       }
 
       if (!user.emailVerifiedAt) {
-        throw new UnauthorizedException('Email not verified');
+        throw new UnauthorizedException('Email no verificado');
       }
 
       // Generate new tokens
@@ -428,7 +442,7 @@ export class AuthService {
         tokens,
       };
     } catch (error) {
-      throw new UnauthorizedException('Invalid or expired refresh token');
+      throw new UnauthorizedException('Token de actualización inválido o expirado');
     }
   }
 
@@ -556,6 +570,15 @@ export class AuthService {
       throw new BadRequestException('Código inválido');
     }
 
+    const pending = await this.pendingRegistrationRepository.findOne({
+      where: { email },
+    });
+
+    if (pending) {
+      return this.completePendingRegistration(pending, code);
+    }
+
+    // Authenticated email-change flow (user already exists).
     const user = await this.findUserForEmailVerification(email);
     const verifiedUser = await this.assertEmailVerificationCode(user, code);
 
@@ -587,6 +610,29 @@ export class AuthService {
 
     if (!this.isValidEmail(email)) {
       throw new BadRequestException('Email inválido');
+    }
+
+    const pending = await this.pendingRegistrationRepository.findOne({
+      where: { email },
+    });
+
+    if (pending) {
+      if (pending.expiresAt.getTime() < Date.now()) {
+        await this.pendingRegistrationRepository.delete(pending.id);
+        return { message: EMAIL_VERIFICATION_GENERIC_MESSAGE };
+      }
+
+      const now = Date.now();
+      if (
+        pending.emailVerificationRequestedAt &&
+        now - pending.emailVerificationRequestedAt.getTime() <
+          EMAIL_VERIFICATION_RESEND_COOLDOWN_MS
+      ) {
+        return { message: EMAIL_VERIFICATION_GENERIC_MESSAGE };
+      }
+
+      await this.issuePendingRegistrationCode(pending, email);
+      return { message: EMAIL_VERIFICATION_GENERIC_MESSAGE };
     }
 
     const user = await this.findUserForEmailVerification(email);
@@ -656,7 +702,7 @@ export class AuthService {
     const user = await this.userRepository.findOne({ where: { id: userId } });
 
     if (!user) {
-      throw new NotFoundException('User not found');
+      throw new NotFoundException('Usuario no encontrado');
     }
 
     return this.mapUserToDto(user);
@@ -671,7 +717,7 @@ export class AuthService {
     const user = await this.userRepository.findOne({ where: { id: userId } });
 
     if (!user) {
-      throw new NotFoundException('User not found');
+      throw new NotFoundException('Usuario no encontrado');
     }
 
     let emailChangeTarget: string | null = null;
@@ -680,7 +726,7 @@ export class AuthService {
       const normalizedEmail = updates.email.trim().toLowerCase();
 
       if (!normalizedEmail) {
-        throw new BadRequestException('Email cannot be empty');
+        throw new BadRequestException('El email no puede estar vacío');
       }
 
       if (!this.isValidEmail(normalizedEmail)) {
@@ -696,7 +742,7 @@ export class AuthService {
         });
 
         if (conflict && conflict.id !== userId) {
-          throw new ConflictException('User with this email already exists');
+          throw new ConflictException('Ya existe un usuario con este correo electrónico');
         }
 
         user.pendingEmail = normalizedEmail;
@@ -742,7 +788,7 @@ export class AuthService {
     const user = await this.userRepository.findOne({ where: { id: userId } });
 
     if (!user) {
-      throw new NotFoundException('User not found');
+      throw new NotFoundException('Usuario no encontrado');
     }
 
     const subscription = await this.userRepository.manager.findOne(
@@ -994,6 +1040,113 @@ export class AuthService {
     return this.userRepository.findOne({
       where: [{ email }, { pendingEmail: email }],
     });
+  }
+
+  private async completePendingRegistration(
+    pending: PendingRegistrationEntity,
+    code: string,
+  ): Promise<AuthResponse> {
+    if (pending.expiresAt.getTime() < Date.now()) {
+      await this.pendingRegistrationRepository.delete(pending.id);
+      throw new BadRequestException('Código inválido o expirado');
+    }
+
+    await this.assertPendingRegistrationCode(pending, code);
+
+    const existingUser = await this.userRepository.findOne({
+      where: { email: pending.email },
+    });
+    if (existingUser) {
+      await this.pendingRegistrationRepository.delete(pending.id);
+      throw new ConflictException(
+        'Ya existe un usuario con este correo electrónico. Inicia sesión o recupera tu contraseña.',
+      );
+    }
+
+    const user = this.userRepository.create({
+      email: pending.email,
+      name: pending.name,
+      password: pending.passwordHash,
+      emailVerifiedAt: new Date(),
+      emailVerificationAttempts: 0,
+    });
+
+    const savedUser = await this.userRepository.save(user);
+    await this.pendingRegistrationRepository.delete(pending.id);
+
+    const tokens = await this.generateTokens(savedUser);
+    savedUser.refreshToken = tokens.refreshToken;
+    await this.userRepository.save(savedUser);
+
+    return {
+      user: this.mapUserToDto(savedUser),
+      tokens,
+    };
+  }
+
+  private async issuePendingRegistrationCode(
+    pending: PendingRegistrationEntity,
+    targetEmail: string,
+  ): Promise<void> {
+    const now = Date.now();
+    const code = this.generateNumericCode(EMAIL_VERIFICATION_CODE_LENGTH);
+    const codeHash = this.hashToken(code);
+
+    pending.emailVerificationTokenHash = codeHash;
+    pending.emailVerificationTokenExpiresAt = new Date(
+      now + EMAIL_VERIFICATION_CODE_TTL_MS,
+    );
+    pending.emailVerificationAttempts = 0;
+    pending.emailVerificationRequestedAt = new Date(now);
+    pending.expiresAt = new Date(now + PENDING_REGISTRATION_TTL_MS);
+
+    await this.pendingRegistrationRepository.save(pending);
+
+    try {
+      await this.emailService.sendEmailVerificationCode(
+        targetEmail,
+        code,
+        EMAIL_VERIFICATION_CODE_TTL_MINUTES,
+      );
+    } catch (error) {
+      pending.emailVerificationTokenHash = null;
+      pending.emailVerificationTokenExpiresAt = null;
+      pending.emailVerificationAttempts = 0;
+      pending.emailVerificationRequestedAt = null;
+      await this.pendingRegistrationRepository.save(pending);
+      throw error;
+    }
+  }
+
+  private async assertPendingRegistrationCode(
+    pending: PendingRegistrationEntity,
+    code: string,
+  ): Promise<void> {
+    if (
+      !pending.emailVerificationTokenHash ||
+      !pending.emailVerificationTokenExpiresAt
+    ) {
+      throw new BadRequestException('Código inválido o expirado');
+    }
+
+    if (pending.emailVerificationTokenExpiresAt.getTime() < Date.now()) {
+      throw new BadRequestException('Código inválido o expirado');
+    }
+
+    if (pending.emailVerificationAttempts >= EMAIL_VERIFICATION_MAX_ATTEMPTS) {
+      pending.emailVerificationTokenHash = null;
+      pending.emailVerificationTokenExpiresAt = null;
+      pending.emailVerificationAttempts = 0;
+      pending.emailVerificationRequestedAt = null;
+      await this.pendingRegistrationRepository.save(pending);
+      throw new BadRequestException('Código inválido o expirado');
+    }
+
+    if (this.hashToken(code) !== pending.emailVerificationTokenHash) {
+      pending.emailVerificationAttempts += 1;
+      await this.pendingRegistrationRepository.save(pending);
+      throw new BadRequestException('Código inválido o expirado');
+    }
   }
 
   private async issueEmailVerificationCode(
@@ -1254,13 +1407,13 @@ export class AuthService {
     const decoded = jwt.decode(identityToken, { complete: true });
 
     if (!decoded || typeof decoded !== 'object' || !decoded.header?.kid) {
-      throw new UnauthorizedException('Invalid Apple identity token');
+      throw new UnauthorizedException('Token de identidad de Apple inválido');
     }
 
     const audiences = this.getAppleAudiences();
     if (audiences.length === 0) {
       throw new UnauthorizedException(
-        'Apple login is not configured on the server',
+        'El inicio de sesión con Apple no está configurado en el servidor',
       );
     }
 
@@ -1272,7 +1425,7 @@ export class AuthService {
     );
 
     if (!signingKey) {
-      throw new UnauthorizedException('Unable to find Apple signing key');
+      throw new UnauthorizedException('No se pudo encontrar la clave de firma de Apple');
     }
 
     try {
@@ -1293,7 +1446,7 @@ export class AuthService {
       }) as AppleIdentityTokenPayload;
     } catch (error) {
       console.error('Apple Auth Error:', error);
-      throw new UnauthorizedException('Invalid Apple identity token');
+      throw new UnauthorizedException('Token de identidad de Apple inválido');
     }
   }
 
@@ -1307,14 +1460,14 @@ export class AuthService {
 
     const response = await fetch('https://appleid.apple.com/auth/keys');
     if (!response.ok) {
-      throw new UnauthorizedException('Unable to fetch Apple signing keys');
+      throw new UnauthorizedException('No se pudieron obtener las claves de firma de Apple');
     }
 
     const data = (await response.json()) as { keys?: AppleJwk[] };
     const keys = Array.isArray(data.keys) ? data.keys : [];
 
     if (keys.length === 0) {
-      throw new UnauthorizedException('Apple signing keys are unavailable');
+      throw new UnauthorizedException('Las claves de firma de Apple no están disponibles');
     }
 
     AuthService.appleKeysCache = {

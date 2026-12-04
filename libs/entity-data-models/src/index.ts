@@ -53,6 +53,7 @@ export * from './dtos/recognition.dto';
 
 // Export entity classes (not the duplicate type exports)
 export { UserEntity } from './entities/user.entity';
+export { PendingRegistrationEntity } from './entities/pending-registration.entity';
 export { ExerciseEntity } from './entities/exercise.entity';
 export { RoutineEntity } from './entities/routine.entity';
 export { RoutineFolderEntity } from './entities/routine-folder.entity';

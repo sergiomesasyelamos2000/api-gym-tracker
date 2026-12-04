@@ -181,7 +181,7 @@ export class RoutineController {
   ): Promise<RoutineResponse> {
     const routine = await this.routineService.findOneWithExercises(id, user.id);
     if (!routine) {
-      throw new NotFoundException(`Routine with id ${id} not found`);
+      throw new NotFoundException(`Rutina con id ${id} no encontrada`);
     }
     return mapRoutineToContract(routine);
   }

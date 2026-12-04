@@ -16,6 +16,12 @@ describe('AuthService email verification', () => {
 
     const service: any = Object.create(AuthService.prototype);
     service.userRepository = userRepository;
+    service.pendingRegistrationRepository = {
+      findOne: jest.fn().mockResolvedValue(null),
+      save: jest.fn(async (entity) => entity),
+      create: jest.fn((entity) => entity),
+      delete: jest.fn().mockResolvedValue(undefined),
+    };
     service.emailService = {
       sendEmailVerificationCode: jest.fn().mockResolvedValue(undefined),
     };

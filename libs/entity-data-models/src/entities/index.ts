@@ -1,4 +1,5 @@
 export * from './user.entity';
+export * from './pending-registration.entity';
 export * from './exercise.entity';
 export * from './routine.entity';
 export * from './routine-folder.entity';

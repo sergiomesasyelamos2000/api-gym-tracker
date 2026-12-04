@@ -684,7 +684,9 @@ Reglas:
     const day = rawDay as Record<string, unknown>;
     const mealsRaw = day.meals;
     if (!Array.isArray(mealsRaw) || mealsRaw.length === 0) {
-      throw new BadRequestException(`El día ${fallbackIndex} no contiene meals[] válido.`);
+      throw new BadRequestException(
+        `El día ${fallbackIndex} no contiene una lista de comidas válida.`,
+      );
     }
 
     const meals = mealsRaw.map(rawMeal => this.parseMeal(rawMeal));
@@ -700,17 +702,21 @@ Reglas:
 
   private parseMeal(rawMeal: unknown): NutritionPlanMealDto {
     if (!rawMeal || typeof rawMeal !== 'object') {
-      throw new BadRequestException('Meal inválido en plan generado.');
+      throw new BadRequestException('Comida inválida en el plan generado.');
     }
     const meal = rawMeal as Record<string, unknown>;
     const mealType = this.toNonEmptyString(meal.mealType, 'meal.mealType');
     if (!mealType || !['breakfast', 'lunch', 'dinner', 'snack'].includes(mealType)) {
-      throw new BadRequestException('mealType inválido; usa breakfast|lunch|dinner|snack.');
+      throw new BadRequestException(
+        'Tipo de comida inválido; usa breakfast|lunch|dinner|snack.',
+      );
     }
 
     const foodsRaw = meal.foods;
     if (!Array.isArray(foodsRaw) || foodsRaw.length === 0) {
-      throw new BadRequestException('Cada meal debe incluir foods[] con elementos.');
+      throw new BadRequestException(
+        'Cada comida debe incluir foods[] con elementos.',
+      );
     }
 
     const foods = foodsRaw.map(rawFood => this.parseFood(rawFood));
@@ -726,7 +732,7 @@ Reglas:
 
   private parseFood(rawFood: unknown): NutritionPlanFoodItemDto {
     if (!rawFood || typeof rawFood !== 'object') {
-      throw new BadRequestException('Food inválido en plan generado.');
+      throw new BadRequestException('Alimento inválido en el plan generado.');
     }
     const food = rawFood as Record<string, unknown>;
 

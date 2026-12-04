@@ -17,6 +17,7 @@ import {
   ShoppingListItemEntity,
   SubscriptionEntity,
   UserEntity,
+  PendingRegistrationEntity,
   UserNutritionProfileEntity,
 } from '@app/entity-data-models';
 import { CacheModule } from '@nestjs/cache-manager';
@@ -147,6 +148,7 @@ import { ExportService } from './services/export.service';
             NutritionPlanEntity,
             SubscriptionEntity,
             UserEntity,
+            PendingRegistrationEntity,
           ],
           synchronize: !isProduction,
           extra: {

@@ -151,7 +151,7 @@ export class AuthController {
     @Body() dto: ResetPasswordRequestDto,
   ): Promise<{ message: string }> {
     await this.authService.resetPassword(dto);
-    return { message: 'Password reset successful' };
+    return { message: 'Contraseña restablecida correctamente' };
   }
 
   @Post('logout')
@@ -162,7 +162,7 @@ export class AuthController {
     @CurrentUser() user: CurrentUserData,
   ): Promise<{ message: string }> {
     await this.authService.logout(user.id);
-    return { message: 'Logout successful' };
+    return { message: 'Sesión cerrada correctamente' };
   }
 
   @Get('me')
@@ -187,7 +187,7 @@ export class AuthController {
   ): Promise<UserResponse> {
     if (userId !== user.id) {
       throw new ForbiddenException(
-        "Unauthorized: Cannot update another user's profile",
+        'No autorizado: no puedes actualizar el perfil de otro usuario',
       );
     }
 
@@ -205,11 +205,11 @@ export class AuthController {
   ): Promise<{ message: string }> {
     if (userId !== user.id) {
       throw new ForbiddenException(
-        "Unauthorized: Cannot delete another user's account",
+        'No autorizado: no puedes eliminar la cuenta de otro usuario',
       );
     }
 
     await this.authService.deleteAccount(userId);
-    return { message: 'Account deleted successfully' };
+    return { message: 'Cuenta eliminada correctamente' };
   }
 }

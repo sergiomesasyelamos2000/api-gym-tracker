@@ -85,7 +85,7 @@ export class RoutineService {
           where: { id: exerciseDto.id },
         });
         if (!exercise) {
-          throw new Error(`Exercise with id ${exerciseDto.id} not found`);
+          throw new Error(`Ejercicio con id ${exerciseDto.id} no encontrado`);
         }
 
         const routineExercise = this.routineExerciseRepository.create({
@@ -147,7 +147,7 @@ export class RoutineService {
 
     if (!fullRoutine) {
       throw new Error(
-        `Routine with id ${savedRoutine.id} not found after creation`,
+        `Rutina con id ${savedRoutine.id} no encontrada tras crearla`,
       );
     }
 
@@ -192,7 +192,7 @@ export class RoutineService {
     const routine = await this.routineRepository.findOne({
       where: { id, userId },
     });
-    if (!routine) throw new Error(`Routine with id ${id} not found`);
+    if (!routine) throw new Error(`Rutina con id ${id} no encontrada`);
 
     // Remove previous routine_exercises and their sets explicitly by FK column.
     // Using relation criteria in delete can be unreliable depending on TypeORM translation.
@@ -229,7 +229,7 @@ export class RoutineService {
           where: { id: exerciseDto.id },
         });
         if (!exercise) {
-          throw new Error(`Exercise with id ${exerciseDto.id} not found`);
+          throw new Error(`Ejercicio con id ${exerciseDto.id} no encontrado`);
         }
 
         const routineExercise = this.routineExerciseRepository.create({
@@ -276,14 +276,14 @@ export class RoutineService {
 
     const updatedRoutine = await this.findOneWithExercises(id, userId);
     if (!updatedRoutine) {
-      throw new Error(`Routine with id ${id} not found`);
+      throw new Error(`Rutina con id ${id} no encontrada`);
     }
     return updatedRoutine;
   }
 
   async duplicate(id: string, userId: string): Promise<RoutineEntity> {
     const original = await this.findOneWithExercises(id, userId);
-    if (!original) throw new Error(`Routine with id ${id} not found`);
+    if (!original) throw new Error(`Rutina con id ${id} no encontrada`);
 
     const baseTitle = original.title.replace(/\s\(\d+\)$/, '');
     const allCopies = await this.routineRepository.find({
@@ -317,7 +317,7 @@ export class RoutineService {
       });
 
       if (!exercise) {
-        throw new Error(`Exercise with id ${re.exercise.id} not found`);
+        throw new Error(`Ejercicio con id ${re.exercise.id} no encontrado`);
       }
 
       // Crear routineExercise (igual que en create/update)
@@ -388,7 +388,7 @@ export class RoutineService {
       },
     });
     if (!routine) {
-      throw new Error(`Routine with id ${id} not found`);
+      throw new Error(`Rutina con id ${id} no encontrada`);
     }
     return routine;
   }
@@ -402,12 +402,12 @@ export class RoutineService {
 
   async reorder(userId: string, routineIds: string[]): Promise<void> {
     if (!Array.isArray(routineIds) || routineIds.length === 0) {
-      throw new BadRequestException('routineIds must be a non-empty array');
+      throw new BadRequestException('routineIds debe ser un array no vacío');
     }
 
     const uniqueIds = [...new Set(routineIds)];
     if (uniqueIds.length !== routineIds.length) {
-      throw new BadRequestException('routineIds must not contain duplicates');
+      throw new BadRequestException('routineIds no debe contener duplicados');
     }
 
     const owned = await this.routineRepository.find({
@@ -417,7 +417,7 @@ export class RoutineService {
 
     if (owned.length !== uniqueIds.length) {
       throw new BadRequestException(
-        'One or more routines do not belong to the current user',
+        'Una o más rutinas no pertenecen al usuario actual',
       );
     }
 
@@ -443,7 +443,7 @@ export class RoutineService {
       select: { id: true },
     });
 
-    if (!routine) throw new Error(`Routine with id ${dto.routineId} not found`);
+    if (!routine) throw new Error(`Rutina con id ${dto.routineId} no encontrada`);
 
     const exerciseIds = [
       ...new Set(
@@ -466,7 +466,7 @@ export class RoutineService {
     const exercises = (dto.exercises ?? []).map(ex => {
       const exercise = exerciseById.get(ex.exerciseId);
       if (!exercise) {
-        throw new Error(`Exercise with id ${ex.exerciseId} not found`);
+        throw new Error(`Ejercicio con id ${ex.exerciseId} no encontrado`);
       }
 
       return {
@@ -537,7 +537,7 @@ export class RoutineService {
     if (options.cursor) {
       const parsed = this.parseSessionCursor(options.cursor);
       if (!parsed) {
-        throw new BadRequestException('Invalid session cursor');
+        throw new BadRequestException('Cursor de sesión inválido');
       }
       qb.andWhere(
         '(session.createdAt < :cursorCreatedAt OR (session.createdAt = :cursorCreatedAt AND session.id < :cursorId))',
@@ -682,7 +682,7 @@ export class RoutineService {
       where: { id: folderId, userId },
     });
     if (!folder) {
-      throw new NotFoundException(`Folder with id ${folderId} not found`);
+      throw new NotFoundException(`Carpeta con id ${folderId} no encontrada`);
     }
     folder.title = (title || 'Grupo').trim() || 'Grupo';
     const saved = await this.folderRepository.save(folder);
@@ -695,7 +695,7 @@ export class RoutineService {
       where: { id: folderId, userId },
     });
     if (!folder) {
-      throw new NotFoundException(`Folder with id ${folderId} not found`);
+      throw new NotFoundException(`Carpeta con id ${folderId} no encontrada`);
     }
 
     await this.routineRepository.manager.transaction(async manager => {
@@ -743,12 +743,12 @@ export class RoutineService {
     const folders = layout?.folders;
 
     if (!Array.isArray(rootOrder) || !Array.isArray(folders)) {
-      throw new BadRequestException('rootOrder and folders must be arrays');
+      throw new BadRequestException('rootOrder y folders deben ser arrays');
     }
 
     const folderIds = folders.map(f => f.id);
     if (new Set(folderIds).size !== folderIds.length) {
-      throw new BadRequestException('folders must not contain duplicate ids');
+      throw new BadRequestException('folders no debe contener ids duplicados');
     }
 
     const rootFolderIds = rootOrder
@@ -759,10 +759,10 @@ export class RoutineService {
       .map(item => item.id);
 
     if (new Set(rootFolderIds).size !== rootFolderIds.length) {
-      throw new BadRequestException('rootOrder folders must be unique');
+      throw new BadRequestException('Las carpetas de rootOrder deben ser únicas');
     }
     if (new Set(rootRoutineIds).size !== rootRoutineIds.length) {
-      throw new BadRequestException('rootOrder routines must be unique');
+      throw new BadRequestException('Las rutinas de rootOrder deben ser únicas');
     }
 
     const folderIdSet = new Set(folderIds);
@@ -778,12 +778,12 @@ export class RoutineService {
     const nestedRoutineIds = folders.flatMap(f => f.routineIds);
     if (new Set(nestedRoutineIds).size !== nestedRoutineIds.length) {
       throw new BadRequestException(
-        'A routine cannot appear in multiple folders',
+        'Una rutina no puede aparecer en varias carpetas',
       );
     }
     if (nestedRoutineIds.some(id => rootRoutineIds.includes(id))) {
       throw new BadRequestException(
-        'A routine cannot be both in rootOrder and inside a folder',
+        'Una rutina no puede estar a la vez en rootOrder y dentro de una carpeta',
       );
     }
 
@@ -796,7 +796,7 @@ export class RoutineService {
       });
       if (ownedFolders.length !== folderIds.length) {
         throw new BadRequestException(
-          'One or more folders do not belong to the current user',
+          'Una o más carpetas no pertenecen al usuario actual',
         );
       }
     }
@@ -808,7 +808,7 @@ export class RoutineService {
       });
       if (ownedRoutines.length !== allRoutineIds.length) {
         throw new BadRequestException(
-          'One or more routines do not belong to the current user',
+          'Una o más rutinas no pertenecen al usuario actual',
         );
       }
     }
@@ -820,7 +820,7 @@ export class RoutineService {
     const mentioned = new Set(allRoutineIds);
     if (allOwnedRoutines.some(r => !mentioned.has(r.id))) {
       throw new BadRequestException(
-        'Layout must include every routine owned by the user',
+        'El layout debe incluir todas las rutinas del usuario',
       );
     }
 
